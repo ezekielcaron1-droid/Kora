@@ -83,12 +83,28 @@ impl Parser {
     }
 
     pub fn parse_program(&mut self) -> Result<Program, ParseError> {
+        let mut imports: Vec<(String, Span)> = Vec::new();
         let mut structs = Vec::new();
         let mut functions = Vec::new();
 
         self.skip_newlines();
         while !matches!(self.peek_kind(), TokenKind::Eof) {
             match self.peek_kind() {
+                TokenKind::Import => {
+                    self.advance();
+                    match self.peek_kind().clone() {
+                        TokenKind::Str(path) => {
+                            let sp = self.advance().span;
+                            imports.push((path, sp));
+                        }
+                        other => {
+                            return Err(ParseError {
+                                message: format!("Attendu une chaine apres `import`, trouve {:?}", other),
+                                span: self.peek().span,
+                            });
+                        }
+                    }
+                }
                 TokenKind::Type => structs.push(self.parse_struct()?),
                 TokenKind::Fn => functions.push(self.parse_fn()?),
                 other => {
@@ -104,7 +120,7 @@ impl Parser {
             self.skip_newlines();
         }
 
-        Ok(Program { structs, functions })
+        Ok(Program { imports, structs, functions })
     }
 
     fn parse_struct(&mut self) -> Result<StructDef, ParseError> {

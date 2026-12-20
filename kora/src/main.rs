@@ -69,6 +69,54 @@ fn explain_code(code: &str) -> Option<&'static str> {
     })
 }
 
+/// Charge recursivement les modules `import "chemin.kora"` (chemin relatif au fichier
+/// importateur). Un meme fichier n'est charge qu'une fois ; les declarations en double
+/// (hors module deja visite) sont refusees.
+fn load_imports(
+    program: &mut ast::Program,
+    file: &str,
+    visited: &mut std::collections::HashSet<String>,
+) -> Result<(), String> {
+    let imports = std::mem::take(&mut program.imports);
+    let base_dir = std::path::Path::new(file)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    for (imp, _span) in imports {
+        let full = base_dir.join(&imp);
+        let key = std::fs::canonicalize(&full)
+            .unwrap_or_else(|_| full.clone())
+            .to_string_lossy()
+            .to_string();
+        if !visited.insert(key) {
+            continue;
+        }
+        let src = std::fs::read_to_string(&full)
+            .map_err(|e| format!("Import `{}` introuvable: {}", imp, e))?;
+        let toks = lexer::tokenize(&src).map_err(|e| {
+            format!("{}:{}:{}: {}", full.display(), e.span.line, e.span.col, e.message)
+        })?;
+        let mut parser = parser::Parser::new(toks);
+        let mut sub = parser.parse_program().map_err(|e| {
+            format!("{}:{}:{}: {}", full.display(), e.span.line, e.span.col, e.message)
+        })?;
+        load_imports(&mut sub, &full.to_string_lossy(), visited)?;
+        for st in sub.structs {
+            if program.structs.iter().any(|x| x.name == st.name) {
+                return Err(format!("Import `{}`: type `{}` deja declare", imp, st.name));
+            }
+            program.structs.push(st);
+        }
+        for f in sub.functions {
+            if program.functions.iter().any(|x| x.name == f.name) {
+                return Err(format!("Import `{}`: fonction `{}` deja declaree", imp, f.name));
+            }
+            program.functions.push(f);
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     // Mode explicatif : `kora explain E0xxx` ou `kora --explain E0xxx` (sans fichier).
@@ -132,7 +180,7 @@ fn main() {
     };
 
     let mut parser = parser::Parser::new(tokens);
-    let program = match parser.parse_program() {
+    let mut program = match parser.parse_program() {
         Ok(p) => p,
         Err(e) => {
             if json_mode {
@@ -150,6 +198,17 @@ fn main() {
             process::exit(1);
         }
     };
+
+    let mut visited = std::collections::HashSet::new();
+    let main_key = std::fs::canonicalize(file)
+        .unwrap_or_else(|_| std::path::PathBuf::from(file))
+        .to_string_lossy()
+        .to_string();
+    visited.insert(main_key);
+    if let Err(msg) = load_imports(&mut program, file, &mut visited) {
+        eprintln!("Erreur import: {}", msg);
+        process::exit(1);
+    }
 
     match cmd {
         "check" | "cost" => {

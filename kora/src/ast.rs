@@ -74,6 +74,7 @@ impl Effect {
 
 #[derive(Debug, Clone)]
 pub struct Program {
+    pub imports: Vec<(String, Span)>,
     pub structs: Vec<StructDef>,
     pub functions: Vec<FnDef>,
 }
