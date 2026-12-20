@@ -42,7 +42,7 @@ refuse à la compilation :
 - un appel de fonction à effet (`!io`, `!alloc`, `!mut`, `!ffi`) sans l'effet déclaré
   (`E0312`–`E0315`) — `!ffi` est exigé par `win`, `mem_*`, `fn_addr` et `ptr_str` ;
 - une construction que le backend natif ne sait pas compiler (itération ou accès de champ
-  hors du motif vectorisé de table SoA, `for x in vec`) : erreur explicite à `kora build`,
+  hors du motif vectorisé de table SoA) : erreur explicite à `kora build`,
   pas de binaire silencieusement faux (la VM exécute le programme).
 
 La conversion implicite n'existe que dans le sens **élargissant** `i64 → f64` (même règle

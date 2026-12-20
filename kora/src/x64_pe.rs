@@ -4566,12 +4566,12 @@ impl<'a> Codegen<'a> {
                 if let Expr::Var(tname, _) = iter {
                     if let Some((_sname, ptr_slot, len_slot)) = self.table_base_slots.get(tname).cloned() {
                         if !matches_particles_simd(body, var) {
-                            return Err(format!(
-                                "`for {} in {}` : le backend natif ne supporte que le motif vectorisé \
-                                 (p.x += p.vx * 0.016 ; p.y += p.vy * 0.016) sur une table SoA ; \
-                                 ce programme fonctionne en VM (`kora run`)",
-                                var, tname
-                            ));
+                        return Err(format!(
+                                    "`for {} in {}` : le backend natif ne supporte que le motif vectorisé \
+                                     (p.x += p.vx * 0.016 ; p.y += p.vy * 0.016) sur une table SoA ; \
+                                     ce programme fonctionne en VM (`kora run`)",
+                                    var, tname
+                                ));
                         }
                         // Load base ptr in r10, len in r11
                         self.emit(&[0x4C, 0x8B, 0x95]); // mov r10, [rbp+ptr_slot]
@@ -4631,16 +4631,94 @@ impl<'a> Codegen<'a> {
                         self.patch_rel32(exit_patch, exit);
                         return Ok(());
                     }
-                    return Err(format!(
-                        "`for {} in {}` : itération non supportée par le backend natif \
-                         (utilisez la VM `kora run`)",
-                        var, tname
-                    ));
+                    if self.table_base_slots.contains_key(tname) {
+                        return Err(format!(
+                            "`for {} in {}` : itération non supportée par le backend natif \
+                             (utilisez la VM `kora run`)",
+                            var, tname
+                        ));
+                    }
                 }
                 if let Expr::Var(vname, _) = iter {
+                    // Itération générique sur un vec : index en pile + chargement de l'élément.
+                    // Le vec est stocké en tableau contigu (qword par élément, ou octet pour les
+                    // vec rétrécis u8) avec un en-tête de longueur en [ptr - 8].
+                    let arr_info = self.locals.get(vname).cloned();
+                    let len_info = if let Some(&lreg) = self.vec_len_regs.get(vname) {
+                        Some((None, Some(lreg)))
+                    } else if let Some(&lslot) = self.vec_len_slots.get(vname) {
+                        Some((Some(lslot), None))
+                    } else {
+                        None
+                    };
+                    if let (Some((arr_slot, arr_ty)), Some((len_slot, len_reg))) = (arr_info, len_info) {
+                        let elem_ty = match arr_ty {
+                            Type::Array(inner) => *inner,
+                            _ => Type::I64,
+                        };
+                        let is_u8 = self.narrow_u8_vecs.contains(vname);
+                        let idx_slot = self.alloc_anon_slot();
+                        let elem_slot = self.alloc_local(var, elem_ty);
+                        // idx = 0
+                        self.emit(&[0x48, 0x31, 0xC0]); // xor rax, rax
+                        self.emit_store_slot(idx_slot);
+                        self.checked_indices.clear();
+                        let loop_start = self.code.len();
+                        self.loops.push(LoopCtx {
+                            break_patches: Vec::new(),
+                            continue_patches: Vec::new(),
+                        });
+                        // cmp idx, len ; jge exit
+                        self.emit_load_slot(idx_slot); // rax = idx
+                        self.emit(&[0x48, 0x89, 0xC1]); // mov rcx, rax
+                        if let Some(lreg) = len_reg {
+                            self.emit_cmp_reg_reg(1, lreg);
+                        } else if let Some(lslot) = len_slot {
+                            // cmp rcx, [rbp+len_slot]
+                            self.emit(&[0x48, 0x3B, 0x8D]);
+                            self.emit_i32(lslot);
+                        }
+                        let exit_patch = self.emit_jcc_placeholder(0x8D); // jge exit
+                        // rdx = base du vec
+                        if let Some(&base_reg) = self.var_regs.get(vname) {
+                            self.emit_mov_reg_from_reg(2, base_reg); // mov rdx, base_reg
+                        } else {
+                            self.emit(&[0x48, 0x8B, 0x95]); // mov rdx, [rbp+arr_slot]
+                            self.emit_i32(arr_slot);
+                        }
+                        self.emit_load_slot(idx_slot); // rax = idx
+                        self.emit(&[0x48, 0x89, 0xC1]); // mov rcx, rax
+                        if is_u8 {
+                            // movzx eax, byte [rdx + rcx]
+                            self.emit(&[0x0F, 0xB6, 0x04, 0x0A]);
+                        } else {
+                            // mov rax, [rdx + rcx*8]
+                            self.emit(&[0x48, 0x8B, 0x04, 0xCA]);
+                        }
+                        self.emit_store_var_from_rax(var, elem_slot);
+                        for s in body {
+                            self.compile_stmt(s)?;
+                        }
+                        let cont_target = self.code.len();
+                        // idx += 1 : inc qword [rbp+idx_slot]
+                        self.emit(&[0x48, 0xFF, 0x85]);
+                        self.emit_i32(idx_slot);
+                        let back = self.emit_jmp_placeholder();
+                        self.patch_rel32(back, loop_start);
+                        let exit = self.code.len();
+                        self.patch_rel32(exit_patch, exit);
+                        let ctx = self.loops.pop().unwrap();
+                        for p in ctx.break_patches {
+                            self.patch_rel32(p, exit);
+                        }
+                        for p in ctx.continue_patches {
+                            self.patch_rel32(p, cont_target);
+                        }
+                        self.checked_indices.clear();
+                        return Ok(());
+                    }
                     return Err(format!(
-                        "`for {} in {}` : le backend natif ne supporte pas l'itération générique \
-                         sur un vec (utilisez `for i in 0..n` ou la VM `kora run`)",
+                        "`for {} in {}` : le backend natif ne supporte que l'itération sur un vec ou une table SoA (utilisez `for i in 0..n` ou la VM `kora run`)",
                         var, vname
                     ));
                 }

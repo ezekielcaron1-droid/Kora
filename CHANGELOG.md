@@ -23,6 +23,10 @@ dans ROADMAP.md.
 - **Sommes `for i in a..b { s += i }`** : formule arithmétique O(1) au lieu de la boucle
   interprétée (même résultat modulo 2^64). `kora run examples/sum_loop.kora` : **~0,008 s**
   (`1249999975000000`).
+- **Écart VM ↔ natif réduit** : `for x in vec` est désormais compilé nativement (PE32+ et
+  ELF64) pour `vec[i64]`, `vec[f64]` et les `vec` rétrécis u8, avec `break`/`continue` et
+  `vec` passé en paramètre (longueur lue dans l'en-tête `[ptr - 8]`). Nouveaux cas
+  différentiels `vec_forin_int`, `vec_forin_control`, `vec_forin_u8_float`.
 - Le test différentiel exécute désormais `fib`, `collatz` et `sum_loop` aussi en VM :
   **28 PASS / 0 FAIL / 2 SKIP** (au lieu de 25 / 0 / 5).
 
@@ -37,7 +41,7 @@ dans ROADMAP.md.
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.
-- Réduction de l'écart VM ↔ natif (`for x in vec`, accès de champs hors motif).
+- Réduction de l'écart VM ↔ natif pour les accès de champs hors motif (`for x in vec` est fait).
 - LSP, symboles de debug (DWARF/PDB), hash map/set/random/formatage de chaînes.
 - Taille ELF, vectorisation SIMD, packaging Linux/scoop/winget, auto-hébergement, macOS/ARM64.
 

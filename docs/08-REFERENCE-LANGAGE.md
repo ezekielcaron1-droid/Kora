@@ -77,9 +77,10 @@ fn main() !io
   buffers (au pire une fuite jusqu'à la fin de la fonction). Ce n'est pas une arène.
 - Backend natif : seul le motif `for p in t` avec exactement
   `p.x += p.vx * 0.016` et `p.y += p.vy * 0.016` est compilé (SIMD SSE2) ; toute autre
-  itération sur une table, `for x in vec`, ou un accès/écriture de champ hors de ce motif est
-  **refusé à la compilation** par une erreur explicite (`backend natif`), pas de binaire faux.
-  Ces programmes fonctionnent en VM (`kora run`).
+  itération sur une table ou un accès/écriture de champ hors de ce motif est **refusé à la
+  compilation** par une erreur explicite (`backend natif`), pas de binaire faux. Ces
+  programmes fonctionnent en VM (`kora run`). En revanche, `for x in vec` est compilé
+  nativement (index + chargement de l'élément ; `vec[u8]` rétréci, `vec[f64]` et `vec[i64]`).
 
 ## 6. Fonctions, paramètres et effets
 
@@ -292,7 +293,7 @@ dans [SECURITY.md](../SECURITY.md).
 
 Erreurs du **backend natif** (pas des codes `E0xxx` : message `Erreur backend natif x86-64: …`
 à `kora build`, code de sortie 1 ; la VM exécute le programme) : itération sur une table hors
-du motif vectorisé particules, `for x in vec`, assignation de champ hors motif, accès de champ
+du motif vectorisé particules, assignation de champ hors motif, accès de champ
 non résolu. Le message contient « backend natif ».
 
 Les types `?` (inconnus, ex. retour de `win(...)`) sont acceptés partout ; `print` et `win`
@@ -355,8 +356,8 @@ kora build <fichier.kora> [--target windows|linux] [-o sortie]
 - Pas de génériques, closures, méthodes (`s.upper()`), `match`, modules, `async`.
 - `i64` enveloppant sans piège ; `i64::MIN / -1` enveloppe comme la VM (voir `SECURITY.md`).
 - Backend natif limité pour les tables/structures : seul le motif vectorisé particules est
-  compilé ; le reste (`for p in table` autre, `for x in vec`, champs lus/écrits hors motif)
-  est refusé explicitement à la compilation et s'exécute en VM. Les tables SoA et buffers FFI
+  compilé, et `for x in vec` est compilé nativement ; le reste (`for p in table` autre,
+  champs lus/écrits hors motif) est refusé explicitement à la compilation et s'exécute en VM. Les tables SoA et buffers FFI
   ne sont pas bornés à l'exécution (un `vec` l'est, y compris en paramètre).
 - `requires` vérifié à l'exécution (pas de clause `ensures`) ; `region` libère les `vec` du
   bloc à sa sortie (pas une arène ; un saut hors du bloc laisse au pire une fuite).

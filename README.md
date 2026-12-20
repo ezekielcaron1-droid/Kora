@@ -452,11 +452,12 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
   en natif (PE32+ ou ELF).
 - **Backend natif** : les tables SoA et les champs de structure ne sont gérés que par le motif
   vectorisé `for p in table` avec `p.x += p.vx * 0.016 ; p.y += p.vy * 0.016`. Toute autre
-  itération sur une table, sur un `vec` (`for x in v`) ou tout accès/écriture de champ hors de
-  ce motif est **refusé à la compilation** par une erreur explicite (pas de binaire
-  silencieusement faux) ; ces programmes fonctionnent en VM (`kora run`).
-- `for x in vec`, `match`/`Result` et les closures passent par la VM ; les génériques, modules
-  et imports ne sont pas implémentés. Pas de `f64` vectorisé (SIMD).
+  itération sur une table ou tout accès/écriture de champ hors de ce motif est **refusé à la
+  compilation** par une erreur explicite (pas de binaire silencieusement faux) ; ces
+  programmes fonctionnent en VM (`kora run`). En revanche, `for x in vec` est compilé
+  nativement (PE32+ et ELF64) pour les `vec[i64]`, `vec[f64]` et les `vec` rétrécis u8.
+- `match`/`Result` et les closures passent par la VM ; les génériques, modules et imports ne
+  sont pas implémentés. Pas de `f64` vectorisé (SIMD).
 - Chaînes et entrées en **ANSI** : les caractères hors page de code ANSI ne sont pas gérés
   (pas encore d'API Win32 Unicode `*W`). Les chaînes ne sont jamais libérées.
 - Le compilateur n'est pas encore auto-hébergé (il est écrit en Rust).
@@ -472,7 +473,7 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 ## Feuille de route
 
 - Modules et imports, génériques simples, `match`/`Result`, closures.
-- Support natif générique des tables/structures (au-delà du motif particules) et `for x in vec`.
+- Support natif générique des tables/structures (au-delà du motif particules).
 - SIMD / vectorisation des boucles signalées par `kora cost`.
 - API Win32 Unicode (`*W`) en plus des versions ANSI `*A`.
 - Support d'autres architectures (ARM64) et auto-hébergement à terme.

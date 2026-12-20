@@ -13,7 +13,7 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   E0000-E0315). Voir CHANGELOG.md.
 - **Restant à faire (listes v0.4.0)** : bytecode VM/JIT complet ; génériques, enums + `match`,
   `Option`/`Result`, modules/imports, closures, slices ; FFI C portable (`extern "C"`) ;
-  natif : `for x in vec`, accès de champs hors motif ; LSP ; DWARF/PDB ; stdlib : hash map,
+  natif : accès de champs hors motif ; LSP ; DWARF/PDB ; stdlib : hash map,
   set, formatage `"{x}"`, random ; réduction de la taille ELF ; SIMD/vectorisation réelle ;
   allocation de registres avancée ; packaging Linux/scoop/winget ; auto-hébergement ;
   macOS (Mach-O) et ARM64.
@@ -72,7 +72,7 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
 - **Arguments CLI en VM** : `arg_count` / `arg_str` / `arg_int` (parité avec le natif pour
   `apps/calculateur_capacites_v2.kora`).
 - **Backend natif honnête** : itération sur table hors motif vectorisé particules
-  (`p.x += p.vx * 0.016 ; p.y += p.vy * 0.016`), `for x in vec`, et accès/écriture de champ
+  (`p.x += p.vx * 0.016 ; p.y += p.vy * 0.016`) et accès/écriture de champ
   non résolus → erreur de compilation explicite « backend natif » au lieu d'un no-op silencieux.
 - **Tests différentiels natif ↔ VM** (`tests/test_differential.py`) : 18 extraits embarqués,
   3 constructions non supportées par le natif (rejet explicite + VM correcte), et les
@@ -94,7 +94,7 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   (les champs `patch_line`/`patch_with` existent déjà dans `Diagnostic`).
 - Tests unitaires Rust (`cargo test`) pour le lexer, le parseur et le vérificateur.
 - Support natif générique des tables/structures (champs, `for p in table` quelconque,
-  `for x in vec`) : aujourd'hui refusé explicitement sauf le motif particules.
+  itération de table hors motif) : aujourd'hui refusé explicitement sauf le motif particules.
 - Libération des chaînes construites à l'exécution (aujourd'hui jamais libérées).
 
 ## Priorité 2 — langage et outillage

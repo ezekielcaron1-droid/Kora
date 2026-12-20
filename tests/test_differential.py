@@ -47,6 +47,10 @@ SNIPPETS = [
     ("shadowing", "fn main() !io\n    let x = 1\n    if x == 1\n        let x = 42\n        print(x)\n    print(x)\n"),
     ("compare_chain", "fn main() !io\n    let a = 5\n    let b = 5\n    let c = 6\n    print(a == b)\n    print(a != c)\n    print(a <= b)\n    print(c >= b)\n"),
     ("print_formats", 'fn main() !io\n    print("texte")\n    print(123456789012345)\n    print(-1.25)\n    print(true)\n'),
+    ("vec_forin_int", "fn sum_v(v: vec[i64]) -> i64\n    let mut s = 0\n    for x in v\n        s += x\n    return s\nfn main() !io\n    let mut a = vec[i64](5, 0)\n    for i in 0..5\n        a[i] = i + 1\n    let mut t = 0\n    for x in a\n        t += x\n    print(t)\n    print(sum_v(a))\n"),
+    ("vec_forin_control", "fn main() !io\n    let mut a = vec[i64](6, 0)\n    for i in 0..6\n        a[i] = i * 10\n    let mut s = 0\n    for x in a\n        if x == 20\n            continue\n        if x == 50\n            break\n        s += x\n    print(s)\n"),
+    ("vec_forin_u8_float", "fn main() !io\n    let mut flags = vec[i64](5, 0)\n    flags[1] = 1\n    flags[4] = 1\n    let mut on = 0\n    for b in flags\n        on += b\n    print(on)\n    let mut fs = vec[f64](3, 0.0)\n    fs[0] = 1.5\n    fs[1] = 2.5\n    fs[2] = 4.0\n    let mut total = 0.0\n    for x in fs\n        total += x\n    print(total)\n"),
+
 ]
 
 # Constructions que la VM execute mais que le backend natif refuse explicitement
@@ -57,11 +61,6 @@ NATIVE_UNSUPPORTED = [
         "native_rejects_table_print",
         "type P\n    x: f32\n    y: f32\nfn main() !io\n    let mut ps = table[P](8)\n    for p in ps\n        p.x += 2.0\n    print(ps.len)\n    for p in ps\n        print(p.x)\n",
         "8\n" + "2.000000\n" * 8,
-    ),
-    (
-        "native_rejects_vec_forin",
-        "fn main() !io\n    let a = vec[i64](4, 5)\n    let mut s = 0\n    for x in a\n        s += x\n    print(s)\n",
-        "20",
     ),
     (
         "native_rejects_field_read",
