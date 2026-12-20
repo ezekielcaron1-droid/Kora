@@ -816,6 +816,7 @@ kora check <fichier.kora> [--json]    Vérifie types, effets et coût mémoire
 kora cost  <fichier.kora> [--json]    Analyse boucles vectorisables et allocations
 kora ast   <fichier.kora> [--json]    Exporte l'AST en JSON (pour IA)
 kora fmt   <fichier.kora>             Formate en syntaxe canonique (sur stdout)
+kora lsp                              Lance le serveur LSP (JSON-RPC 2.0 sur stdin/stdout)
 kora run   <fichier.kora>             Exécute via la VM Kora
 kora build <fichier.kora> [--target windows|linux] [-o sortie]
                                       Compile en natif x86-64 : PE32+ Windows (0 CRT)
@@ -868,6 +869,35 @@ kora build <fichier.kora> [--target windows|linux] [-o sortie]
   `ubuntu-latest`) compare l'ELF exécuté nativement à la VM, vérifie les E/S, les panics
   (code 101), le rejet de `win(...)` et l'en-tête ELF. Sur hôte non Linux, ce script
   s'arrête avec `SKIP` (code 0).
+
+### 13 ter. Serveur LSP (`kora lsp`)
+
+`kora lsp` démarre un serveur **Language Server Protocol** (JSON-RPC 2.0 sur stdin/stdout,
+trames `Content-Length`), sans dépendance externe : il s'utilise dans tout éditeur capable
+de lancer une commande comme serveur LSP (`kora lsp`).
+
+- **Cycle de vie** : `initialize` (capacités : `textDocumentSync` complet `change: 1`,
+  `hoverProvider`, `completionProvider`, `documentFormattingProvider`), `initialized`,
+  `shutdown` puis `exit` (code 0 ; code 1 si `exit` arrive sans `shutdown`) ; fermer stdin
+  arrête proprement le serveur.
+- **Documents** : `textDocument/didOpen`, `didChange` (contenu complet), `didSave`,
+  `didClose` ; le tampon de l'éditeur fait foi (pas de relecture disque). Les
+  `import "chemin.kora"` sont chargés s'ils existent à côté du fichier.
+- **Diagnostics** (`textDocument/publishDiagnostics`) : erreurs du lexer (`E0001`), du
+  parseur (`E0002`) et du vérificateur (`E0101`, `E0102`, `E02xx`, `E03xx`, dont `E0222`
+  pour `extern "C"`), avec `range` (UTF-16, 0-based), `severity` (1 = erreur), `code`,
+  `source: "kora"`, message et indice (`aide: …`). Un document valide publie `[]` ;
+  `didClose` efface les diagnostics.
+- **Survol** (`textDocument/hover`) : mot-clé Kora, builtin (signature + description) ou
+  déclaration `fn nom(` / `type Nom` du document courant.
+- **Complétion** (`textDocument/completion`) : mots-clés, builtins et fonctions déclarées
+  dans le document.
+- **Formatage** (`textDocument/formatting`) : sortie de `kora fmt` en un `TextEdit` unique
+  remplaçant tout le document (`[]` si déjà formaté, `null` si le document ne parse pas).
+- **Erreurs** : méthode inconnue → erreur JSON-RPC `-32601` ; notification inconnue
+  (`$/setTrace`, `$/cancelRequest`…) ignorée ; JSON invalide → `-32700`.
+- **Validation** : `python tests/test_lsp.py` (stdlib seule, Windows ou Linux ; 22 cas),
+  exécuté par la CI (job `build-test`).
 
 ## 14. Limites actuelles (V0.2)
 

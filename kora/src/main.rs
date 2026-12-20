@@ -3,6 +3,7 @@ mod elf_linux;
 mod fmt;
 mod json;
 mod lexer;
+mod lsp;
 mod parser;
 mod sema;
 mod vm;
@@ -160,6 +161,10 @@ fn main() {
                 process::exit(1);
             }
         }
+    }
+    // Serveur LSP (JSON-RPC sur stdin/stdout), sans fichier ni argument supplementaire.
+    if args.len() >= 2 && args[1] == "lsp" {
+        process::exit(lsp::run());
     }
     if args.len() < 3 {
         print_usage();
@@ -452,6 +457,7 @@ fn print_usage() {
     eprintln!("  kora cost  <file.kora> [--json]   Analyse boucles vectorisables et allocations");
     eprintln!("  kora ast   <file.kora> [--json]   Exporte la structure AST en JSON (pour IA)");
     eprintln!("  kora fmt   <file.kora>            Formate en syntaxe canonique");
+    eprintln!("  kora lsp                          Lance le serveur LSP (JSON-RPC sur stdin/stdout)");
     eprintln!("  kora run   <file.kora>            Exécute via la VM Kora");
     eprintln!("  kora build <file.kora> -o out.exe Compile en exécutable natif (PE32+ par défaut sur Windows)");
     eprintln!("  kora build <file.kora> --target linux -o out   Compile en exécutable natif Linux x86-64 (ELF64, zéro libc)");

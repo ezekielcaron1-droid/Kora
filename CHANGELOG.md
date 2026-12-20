@@ -207,10 +207,29 @@ et détaillé dans ROADMAP.md.
   callbacks `fn_addr` réservés au PE ; `snprintf`/`sprintf` absents d'`ucrtbase.dll` (présents dans
   glibc) ; ordre `print` Kora / `puts` C non garanti.
 
+### Serveur LSP (`kora lsp`)
+- Nouveau serveur **Language Server Protocol** natif (`kora/src/lsp.rs`, sans dépendance) :
+  JSON-RPC 2.0 sur stdin/stdout (trames `Content-Length`) ; `initialize` (capacités
+  `textDocumentSync` complet, `hoverProvider`, `completionProvider`,
+  `documentFormattingProvider`) / `initialized` / `shutdown` / `exit` (code 0, ou 1 si `exit`
+  sans `shutdown` ; fermeture de stdin = arrêt propre).
+- Documents : `textDocument/didOpen`, `didChange` (synchro complète), `didSave`, `didClose` ;
+  le tampon de l'éditeur fait foi ; les `import` existants sur disque sont chargés.
+- `textDocument/publishDiagnostics` : erreurs du lexer (`E0001`), du parseur (`E0002`) et du
+  vérificateur (`E0101`, `E0102`, `E02xx`, `E03xx`, dont `E0222` pour `extern "C"`), avec plage
+  UTF-16 0-based, sévérité, code, `source: "kora"`, message et indice (`aide:`).
+- `textDocument/hover` (mot-clé, builtin avec signature, déclaration `fn`/`type` du document),
+  `textDocument/completion` (mots-clés, builtins, fonctions du document),
+  `textDocument/formatting` (`kora fmt` en `TextEdit` unique, `[]` si déjà formaté).
+- Méthode inconnue → `-32601`, JSON invalide → `-32700`, notifications inconnues ignorées.
+- Tests : nouveau `tests/test_lsp.py` (stdlib seule, 22 cas : cycle de vie, diagnostics E0001 /
+  E0002 / E0302 / E0303 / E0312 / E0222, survol, complétion, formatage, erreurs, arrêt) ;
+  branché dans la CI Windows (job `build-test`).
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - Réduction de l'écart VM ↔ natif pour les accès de champs hors motif (`for x in vec` est fait).
-- LSP, symboles de debug (DWARF/PDB), hash map/set/random/formatage de chaînes.
+- Symboles de debug (DWARF/PDB), hash map/set/random/formatage de chaînes.
 - Taille ELF, vectorisation SIMD, packaging Linux/scoop/winget, auto-hébergement, macOS/ARM64.
 
 ## [0.3.0] — 2026-12-20

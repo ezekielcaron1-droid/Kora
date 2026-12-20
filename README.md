@@ -189,7 +189,7 @@ un message explicite. Détails : [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENC
 | **Sûreté** | Bornes (y compris pour un `vec` passé en paramètre), division/modulo par zéro, `i64::MIN / -1` enveloppant comme la VM, allocation invalide, profondeur d'appel plafonnée à 10 000 (compteur natif, comme la VM), préconditions `requires` vérifiées à l'exécution : `Kora panic: ...`, code de sortie 101, **mêmes messages en natif et en VM** ; typage vérifié (`E0303`-`E0308`), effets (`E0312`-`E0315`) ; contrat détaillé dans [SECURITY.md](SECURITY.md) |
 | **Mémoire** | Pas de ramasse-miettes : `vec` / `table` libérés en fin de portée ou de bloc `region` (`VirtualFree`), tampon `stdout` de 16 Ko, helpers runtime émis seulement si utilisés |
 | **Natif** | x86-64 PE32+ sans CRT (Windows) et ELF64 sans libc (`--target linux`), allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 et FFI C portable `extern "C"` (cible Windows) ; ELF dynamique (`libc`/`libm`, trampolines ABI) avec `extern "C"` sous Linux |
-| **Outils** | `kora build`, `kora run` (VM à parité, y compris sur les panics), `kora check`, `kora cost`, `kora ast`, `kora fmt`, sortie `--json` pour les IA |
+| **Outils** | `kora build`, `kora run` (VM à parité, y compris sur les panics), `kora check`, `kora cost`, `kora ast`, `kora fmt`, **`kora lsp`** (serveur LSP : diagnostics, survol, complétion, formatage), sortie `--json` pour les IA |
 
 ## Benchmarks
 
@@ -433,6 +433,7 @@ kora check <file.kora> [--json]     vérifie types, effets et coût mémoire
 kora cost  <file.kora> [--json]     analyse boucles vectorisables et allocations
 kora ast   <file.kora> [--json]     exporte l'AST en JSON
 kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
+kora lsp                            serveur LSP (JSON-RPC 2.0 sur stdin/stdout) pour editeurs
 ```
 
 ### Modifier le projet
