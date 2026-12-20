@@ -156,9 +156,27 @@ comparées** (aucun benchmark n'est déclaré bon sans vérification de son rés
 Tables complètes, méthodologie et historique : [BENCHMARKS.md](BENCHMARKS.md) ; sorties
 brutes : [`bench/results/`](bench/results/).
 
+### Comment lire les tableaux
+
+| Colonne / symbole | Ce qu'elle veut dire | Comment la lire |
+| :--- | :--- | :--- |
+| **Kora (ms)**, **Rust `-O3` (ms)**, **Python 3.11 (ms)** | Temps d'exécution réel, en millisecondes | **Plus petit = plus rapide.** Le meilleur de chaque ligne est en **gras**. |
+| **Kora / Rust (temps)** | Rapport des temps : temps Kora ÷ temps Rust | **Moins de 1,00× : Kora est plus rapide** (0,50× = Kora deux fois plus rapide). **Plus de 1,00× : Kora est plus lent** (2,00× = Kora deux fois plus lent). 1,00× = égalité. En **gras** = victoire de Kora. |
+| **Kora × plus rapide que Python** | Rapport des temps : temps Python ÷ temps Kora | Nombre de fois que **Kora est plus rapide que Python** (110,2× = Kora 110 fois plus rapide). Ici toujours supérieur à 1. |
+| **RAM Kora / Rust** | Pic de mémoire vive (Mo) : Kora d'abord, Rust ensuite | **Plus petit = mieux.** En **gras** = Kora consomme moins. |
+| **Taille Kora / Rust (o)** | Taille du fichier `.exe` en octets : Kora d'abord, Rust ensuite | **Plus petit = mieux.** |
+| **Compile Kora / Rust (ms)** | Temps de compilation : Kora d'abord, Rust ensuite | **Plus petit = plus rapide.** |
+| **Sortie** | Résultat imprimé par le programme | Sert à vérifier que les deux langages calculent la même chose. |
+| **MATCH** / **EXACT MATCH** | Verdict de la comparaison des sorties | Les sorties de Kora sont **identiques** à celles de Rust/Python (EXACT MATCH = toutes les sorties de l'application). |
+
+À chaque fois, le premier chiffre d'un couple « Kora / Rust » est celui de **Kora**, le second
+celui de **Rust**. Les multiplicateurs sont recalculés à partir des temps mesurés ; de légers
+écarts d'arrondi (±0,01×) sont normaux. La description de chaque charge est plus bas, dans
+[« Les charges en un mot »](#les-charges-en-un-mot).
+
 ### Grand Slam — 6/6 devant Rust `-O3` et Python 3.11
 
-| Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust | Kora vs Python | RAM Kora / Rust | Taille Kora / Rust (o) |
+| Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust (temps) | Kora × plus rapide que Python | RAM Kora / Rust | Taille Kora / Rust (o) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `hello` | **3,46** | 5,39 | 24,82 | **0,64×** | 7,2× | **2,64** / 3,60 Mo | **2 048** / 130 048 |
 | `fib(38)` | **47,95** | 96,06 | 5 284,23 | **0,50×** | 110,2× | **2,64** / 3,60 Mo | **2 048** / 130 560 |
@@ -167,59 +185,114 @@ brutes : [`bench/results/`](bench/results/).
 | `collatz_200k` | **16,09** | 23,14 | 1 352,66 | **0,70×** | 84,1× | **2,64** / 3,61 Mo | **2 048** / 130 560 |
 | `particles_1M x100` | **92,59** | 141,77 | 25 208,7* | **0,65×** | 272,3× | **17,87** / 18,45 Mo | **2 048** / 130 560 |
 
-Compilation moyenne : **8,9 à 18,4 ms** pour Kora contre **157 à 202 ms** pour Rust (`-O3`).
+Lecture : sur ces 6 charges, **Kora / Rust est inférieur à 1,00× à chaque fois** (donc Kora
+est plus rapide que Rust), et la colonne « × plus rapide que Python » indique combien de fois
+Kora dépasse Python.
+
+Compilation : **8,9 à 18,4 ms** pour Kora contre **157 à 202 ms** pour Rust (`-O3`), soit
+**10× à 19× plus rapide**.
 *\* Python `particles_1M x100` extrapolé depuis 1 pas × 100.*
 
 ### Benchmarks académiques (CLBG / SciMark) — 5/5 `MATCH`
 
-| Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust | Kora vs Python |
+| Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust (temps) | Kora × plus rapide que Python |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | CLBG spectral-norm (N=1000) | 52,34 | 52,31 | 6 049,3 | 1,00× | 115,6× |
-| CLBG mandelbrot (1200×1200) | 94,38 | 86,70 | 8 268,8 | 1,09× | 87,6× |
-| CLBG fannkuch-redux (N=9) | 27,00 | 19,91 | 877,5 | 1,36× | 32,5× |
-| SciMark 2.0 SOR | 27,88 | 19,21 | 1 216,4 | 1,45× | 43,6× |
-| SciMark 2.0 MonteCarlo (2M) | 24,26 | 21,22 | 992,4 | 1,14× | 40,9× |
+| CLBG mandelbrot (1200×1200) | 94,38 | **86,70** | 8 268,8 | 1,09× | 87,6× |
+| CLBG fannkuch-redux (N=9) | 27,00 | **19,91** | 877,5 | 1,36× | 32,5× |
+| SciMark 2.0 SOR | 27,88 | **19,21** | 1 216,4 | 1,45× | 43,6× |
+| SciMark 2.0 MonteCarlo (2M) | 24,26 | **21,22** | 992,4 | 1,14× | 40,9× |
+
+Lecture : face à Rust, Kora / Rust va de 1,00× (spectral-norm, égalité) à 1,45× (SOR) — du
+même ordre de grandeur que Rust ; face à Python, Kora est **32× à 116× plus rapide**.
+Tailles : 2,5–3,5 Ko pour Kora contre 127,5–150,5 Ko pour Rust.
 
 ### Benchmarks étendus — 8/8 `MATCH`
 
-| Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust | Kora vs Python |
+| Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust (temps) | Kora × plus rapide que Python |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| CLBG nbody (2M steps) | 240,27 | 128,59 | 21 984,7 | 1,87× | 91,5× |
+| CLBG nbody (2M steps) | 240,27 | **128,59** | 21 984,7 | 1,87× | 91,5× |
 | FFT radix-2 (1024 ×100) | 9,46 | 9,46 | 642,7 | 1,00× | 67,9× |
-| LU dense (100³ ×60) | 35,51 | 13,20 | 2 468,3 | 2,69× | 69,5× |
-| Sparse matvec (200k ×100) | 31,54 | 21,09 | 4 166,4 | 1,50× | 132,1× |
-| Matmul f64 (256³) | 25,19 | 10,87 | 1 892,3 | 2,32× | 75,1× |
-| Quicksort 200k i64 | 19,78 | 10,81 | 144,8 | 1,83× | 7,3× |
-| Sieve 5M | 16,40 | 12,91 | 56,7 | 1,27× | 3,5× |
-| N-Queens 12 | 41,11 | 40,30 | 856,3 | 1,02× | 20,8× |
+| LU dense (100³ ×60) | 35,51 | **13,20** | 2 468,3 | 2,69× | 69,5× |
+| Sparse matvec (200k ×100) | 31,54 | **21,09** | 4 166,4 | 1,50× | 132,1× |
+| Matmul f64 (256³) | 25,19 | **10,87** | 1 892,3 | 2,32× | 75,1× |
+| Quicksort 200k i64 | 19,78 | **10,81** | 144,8 | 1,83× | 7,3× |
+| Sieve 5M | 16,40 | **12,91** | 56,7 | 1,27× | 3,5× |
+| N-Queens 12 | 41,11 | **40,30** | 856,3 | 1,02× | 20,8× |
+
+Lecture : sur ces charges, Kora / Rust va de 1,00× (FFT, égalité) à 2,69× (LU — Kora y est
+2,69 fois plus lent que Rust) ; face à Python, Kora reste **3,5× à 132× plus rapide**.
+Tailles : 2,0–7,5 Ko pour Kora contre 127,5–153 Ko pour Rust.
 
 ### Stress, vrai coding et application complète
 
-| Test | Kora (ms) | Rust `-O3` (ms) | Kora / Rust | Verdict |
+| Test | Kora (ms) | Rust `-O3` (ms) | Kora / Rust (temps) | Verdict |
 | :--- | :---: | :---: | :---: | :---: |
 | `matmul_120` | **6,40** | 6,66 | **0,96×** | MATCH |
 | `qsort_50k` | **7,15** | 9,38 | **0,76×** | MATCH |
-| `ackermann_3_9` (récursion profonde) | 31,50 | 15,11 | 2,08× | MATCH |
-| `neg_divmod_1M` | 9,30 | 9,13 | 1,02× | MATCH |
-| `big_vec_5M` (40 Mo) | 25,53 | 21,98 | 1,16× | MATCH |
+| `ackermann_3_9` (récursion profonde) | 31,50 | **15,11** | 2,08× | MATCH |
+| `neg_divmod_1M` | 9,30 | **9,13** | 1,02× | MATCH |
+| `big_vec_5M` (40 Mo) | 25,53 | **21,98** | 1,16× | MATCH |
 | `abi_4args_50k` (appels terminaux) | **4,69** | 5,36 | **0,88×** | MATCH |
-| `hash_lcg_5M` | 30,61 | 28,85 | 1,06× | MATCH |
-| `sort_12k` | 35,94 | 19,28 | 1,86× | MATCH |
-| `bsearch_500k` | 63,66 | 62,92 | 1,01× | MATCH |
-| Big app (~220 lignes, 6 sous-systèmes) | 16,98 | 12,61 | 1,35× | EXACT MATCH |
+| `hash_lcg_5M` | 30,61 | **28,85** | 1,06× | MATCH |
+| `sort_12k` | 35,94 | **19,28** | 1,86× | MATCH |
+| `bsearch_500k` | 63,66 | **62,92** | 1,01× | MATCH |
+| Big app (~220 lignes, 6 sous-systèmes) | 16,98 | **12,61** | 1,35× | EXACT MATCH |
+
+Lecture : dans ce tableau, les 9 premières lignes sont des programmes comparés à Rust
+(sorties vérifiées : `MATCH`). Kora est **plus rapide sur 3 des 6 tests de stress**
+(`matmul_120`, `qsort_50k`, `abi_4args_50k`, en gras car < 1,00×), `neg_divmod_1M` est quasi
+à égalité (1,02×), et `sort_12k` est le plus gros écart (1,86×). La dernière ligne est
+l'application complète : Kora y est 1,35× plus lent que Rust, mais avec 28 % de RAM en moins.
 
 **À retenir**
 
-- **6/6 victoires** contre Rust `-O3` sur le Grand Slam ; **4/6** en stress ; spectral-norm,
-  FFT à égalité ; N-Queens à 1,02×.
-- **RAM** : toujours moins que Rust (2,64 Mo de base contre 3,60 Mo ; jusqu'à **-28 %** sur
-  l'application complète).
-- **Taille** : 2 à 10 Ko contre 128 à 140 Ko pour Rust — **13× à 65× plus petit**.
-- **Compilation** : 9 à 20 ms contre 157 à 350 ms pour Rust — **10× à 25× plus rapide**.
+- **6/6 victoires** contre Rust `-O3` sur le Grand Slam ; **3/6** en stress (`matmul_120`,
+  `qsort_50k`, `abi_4args_50k`) ; `neg_divmod_1M` quasi à égalité (1,02×) ; spectral-norm et
+  FFT à égalité (1,00×) ; N-Queens à 1,02× ; `bsearch_500k` à 1,01×.
+- **RAM** : toujours moins que Rust — 2,4–2,7 Mo de base contre 3,3–3,6 Mo, et jusqu'à
+  **-28 %** sur l'application complète.
+- **Taille** : 2 à 10 Ko contre 128 à 153 Ko pour Rust — **13,6× à 64× plus petit**
+  (du plus petit écart, l'application complète, au plus grand, `big_vec_5M`).
+- **Compilation** : 9 à 20 ms contre 157 à 350 ms pour Rust — **10× à 19× plus rapide**.
 - **Face à Python** : de 3,5× à 822× plus rapide, la plupart des charges entre 30× et 150×.
 - L'application multi-fonctions (~220 lignes : heapsort 40k, grille DP 250, Dijkstra 220,
   stats 80k, machine à états 100k, Ackermann(3,8), hash) donne une sortie **identique octet
   pour octet** à Rust en **10 240 octets** contre 139 264.
+
+### Les charges en un mot
+
+| Charge | Ce qu'elle mesure |
+| :--- | :--- |
+| `hello` | Démarrage d'un programme et affichage d'une ligne : surcoût minimal. |
+| `fib(38)` | Fibonacci récursif naïf (double récursion exponentielle) : appels de fonction et pile. |
+| `sum_50M` | Somme des entiers de 1 à 50 000 000 : boucle de calcul pure. |
+| `sieve_1M` | Crible d'Ératosthène jusqu'à 1 000 000 : accès à un `vec[i64]`. |
+| `collatz_200k` | Suite de Collatz pour chaque nombre jusqu'à 200 000 : boucle irrégulière avec divisions. |
+| `particles_1M x100` | 1 000 000 de particules en `f32` (table SoA) sur 100 pas : calcul flottant. |
+| CLBG spectral-norm | Valeurs propres par itération de la puissance (f64) — benchmark CLBG. |
+| CLBG mandelbrot | Image 1200×1200 de l'ensemble de Mandelbrot (f64) — benchmark CLBG. |
+| CLBG fannkuch-redux | Génération de permutations et comptage (i64) — benchmark CLBG. |
+| SciMark 2.0 SOR | Relaxation successive sur une grille 100×100 pendant 500 itérations (f64) — SciMark. |
+| SciMark 2.0 MonteCarlo | Estimation de π par tirages aléatoires (f64) — SciMark. |
+| CLBG nbody | Simulation gravitationnelle de planètes (f64) sur 2 millions de pas — CLBG. |
+| FFT radix-2 | Transformée de Fourier sur 1024 points, répétée 100 fois (f64). |
+| LU dense | Décomposition LU d'une matrice 100×100, répétée 60 fois (f64). |
+| Sparse matvec | Produit matrice creuse × vecteur sur 200 000 éléments, 100 fois (f64). |
+| Matmul f64 | Multiplication de matrices 256×256 en flottants. |
+| Quicksort 200k i64 | Tri rapide de 200 000 entiers. |
+| Sieve 5M | Crible d'Ératosthène jusqu'à 5 000 000. |
+| N-Queens 12 | Comptage des solutions du problème des 12 reines (récursion). |
+| `matmul_120` | Multiplication de matrices d'entiers 120×120 (stress). |
+| `qsort_50k` | Tri rapide de 50 000 entiers (stress). |
+| `ackermann_3_9` | Fonction d'Ackermann(3,9) : récursion très profonde (stress). |
+| `neg_divmod_1M` | 1 000 000 d'itérations de divisions et modulos sur nombres négatifs. |
+| `big_vec_5M` | Vecteur de 5 000 000 d'entiers (~40 Mo) : allocation, parcours, somme. |
+| `abi_4args_50k` | Appels à 4 arguments et récursion terminale : respect de l'ABI Windows x64. |
+| `hash_lcg_5M` | Générateur pseudo-aléatoire congruentiel (LCG) sur 5 millions d'itérations. |
+| `sort_12k` | Tri par insertion de 12 000 entiers. |
+| `bsearch_500k` | Recherches dichotomiques répétées dans un tableau de 500 000 entiers. |
+| Big app | ~220 lignes, 6 sous-systèmes : heapsort 40k, grille DP 250, Dijkstra 220, stats 80k, machine à états 100k, Ackermann(3,8), hash final. |
 
 ## Structure du dépôt
 

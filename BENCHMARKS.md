@@ -7,6 +7,21 @@ Backend Kora : **x86-64 PE32+ natif écrit de zéro**, sans CRT, avec :
 - Allocation de registres Win64 callee-saved, TCO, inlining pur, passage d'arguments zero-spill
 - **Buffer `stdout` natif 16 Ko en section `.bss`** (0 octet ajouté sur disque hors code helper) avec *flush* automatique en fin de programme et lors des panics
 
+### Comment lire les multiplicateurs
+
+| Notation | Définition | Lecture |
+| :--- | :--- | :--- |
+| **Ratio Kora / Rust** (ou « Kora / Rust (temps) », « Kora / Rust », « K/R » en brut) | temps Kora ÷ temps Rust | **< 1,00× : Kora est plus rapide** (0,50× = deux fois plus rapide) ; **> 1,00× : Kora est plus lent** (2,00× = deux fois plus lent) ; 1,00× = égalité. En **gras** = victoire de Kora. |
+| **Kora vs Python** (ou « Kora × plus rapide que Python », « vs Py » en brut) | temps Python ÷ temps Kora | Nombre de fois que **Kora est plus rapide que Python** (110,2× = Kora 110 fois plus rapide). Toujours > 1 ici. |
+| **RAM Kora / Rust** | pic de mémoire vive : Kora d'abord, Rust ensuite | Plus petit = mieux ; en **gras** = Kora consomme moins. |
+| **Taille Kora / Rust** | taille du `.exe` (octets ou Ko) : Kora d'abord | Plus petit = mieux. « X× plus petit » = taille Rust ÷ taille Kora. |
+| **Compile Kora / Rust** | temps de compilation : Kora d'abord | Plus petit = plus rapide. « X× plus rapide » = temps Rust ÷ temps Kora. |
+| **Écart** (application multi-fonctions) | temps Kora ÷ temps Rust | Même lecture que « Ratio Kora / Rust ». |
+| **MATCH** / **EXACT MATCH** | comparaison des sorties Kora et Rust/Python | Les sorties sont identiques (EXACT MATCH = toutes les sorties de l'application). |
+
+Dans un couple « Kora / Rust », le premier chiffre est toujours celui de Kora. Les rapports
+sont recalculés à partir des temps mesurés (±0,01× d'arrondi possible).
+
 ---
 
 ## 1. Grand Slam (`bench/run_bench.py`) — 6/6 victoires face à Rust `-O3` et Python 3.11
@@ -104,10 +119,10 @@ Les chiffres varient de quelques pourcents d'une passe à l'autre (bruit de mesu
 | Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust | Kora vs Python |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | CLBG spectral-norm (N=1000) | 52,34 | 52,31 | 6 049,3 | 1,00× | 115,6× |
-| CLBG mandelbrot (1200×1200) | 94,38 | 86,70 | 8 268,8 | 1,09× | 87,6× |
-| CLBG fannkuch-redux (N=9) | 27,00 | 19,91 | 877,5 | 1,36× | 32,5× |
-| SciMark 2.0 SOR (100×100 ×500) | 27,88 | 19,21 | 1 216,4 | 1,45× | 43,6× |
-| SciMark 2.0 MonteCarlo (2M) | 24,26 | 21,22 | 992,4 | 1,14× | 40,9× |
+| CLBG mandelbrot (1200×1200) | 94,38 | **86,70** | 8 268,8 | 1,09× | 87,6× |
+| CLBG fannkuch-redux (N=9) | 27,00 | **19,91** | 877,5 | 1,36× | 32,5× |
+| SciMark 2.0 SOR (100×100 ×500) | 27,88 | **19,21** | 1 216,4 | 1,45× | 43,6× |
+| SciMark 2.0 MonteCarlo (2M) | 24,26 | **21,22** | 992,4 | 1,14× | 40,9× |
 
 Tailles Kora : 2,5–3,5 Ko contre 127,5–150,5 Ko pour Rust.
 
@@ -115,14 +130,14 @@ Tailles Kora : 2,5–3,5 Ko contre 127,5–150,5 Ko pour Rust.
 
 | Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust | Kora vs Python |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| CLBG nbody (2M steps) | 240,27 | 128,59 | 21 984,7 | 1,87× | 91,5× |
+| CLBG nbody (2M steps) | 240,27 | **128,59** | 21 984,7 | 1,87× | 91,5× |
 | FFT radix-2 (1024 ×100) | 9,46 | 9,46 | 642,7 | 1,00× | 67,9× |
-| LU dense (100³ ×60) | 35,51 | 13,20 | 2 468,3 | 2,69× | 69,5× |
-| Sparse matvec (200k ×100) | 31,54 | 21,09 | 4 166,4 | 1,50× | 132,1× |
-| Matmul f64 (256³) | 25,19 | 10,87 | 1 892,3 | 2,32× | 75,1× |
-| Quicksort 200k i64 | 19,78 | 10,81 | 144,8 | 1,83× | 7,3× |
-| Sieve 5M | 16,40 | 12,91 | 56,7 | 1,27× | 3,5× |
-| N-Queens 12 | 41,11 | 40,30 | 856,3 | 1,02× | 20,8× |
+| LU dense (100³ ×60) | 35,51 | **13,20** | 2 468,3 | 2,69× | 69,5× |
+| Sparse matvec (200k ×100) | 31,54 | **21,09** | 4 166,4 | 1,50× | 132,1× |
+| Matmul f64 (256³) | 25,19 | **10,87** | 1 892,3 | 2,32× | 75,1× |
+| Quicksort 200k i64 | 19,78 | **10,81** | 144,8 | 1,83× | 7,3× |
+| Sieve 5M | 16,40 | **12,91** | 56,7 | 1,27× | 3,5× |
+| N-Queens 12 | 41,11 | **40,30** | 856,3 | 1,02× | 20,8× |
 
 Tailles Kora : 2,0–7,5 Ko contre 127,5–153 Ko pour Rust.
 
@@ -159,10 +174,17 @@ Ackermann(3,8), hash final) sont **identiques** à celles de Rust.
 
 ### 7.7 Synthèse
 
-- **Victoires Kora / Rust `-O3`** : 6/6 sur le Grand Slam, 4/6 en stress (matmul, qsort, abi_4args,
-  neg_divmod quasi à égalité), spectral-norm à égalité, FFT à égalité, N-Queens à 1,02×.
+- **Victoires Kora / Rust `-O3`** (Kora / Rust < 1,00×) : **6/6** sur le Grand Slam ; **3/6** en
+  stress (`matmul_120` 0,96×, `qsort_50k` 0,76×, `abi_4args_50k` 0,88×) ; `neg_divmod_1M` quasi
+  à égalité (1,02×) ; spectral-norm et FFT à égalité (1,00×) ; N-Queens à 1,02×,
+  `bsearch_500k` à 1,01×. Aucune victoire sur le vrai coding (1,01× à 1,86×) ni sur les
+  benchmarks étendus (1,00× à 2,69×).
 - **Mémoire** : Kora consomme systématiquement moins de RAM que Rust (2,4–2,7 Mo de base contre
-  3,3–3,6 Mo ; jusqu'à -28 % sur les grosses charges).
-- **Taille** : 2 à 10 Ko par exécutable contre 128–140 Ko pour Rust (`-O3`, strippé) — **13× à 65× plus petit**.
-- **Compilation** : 9 à 20 ms contre 157–350 ms pour Rust — **10× à 25× plus rapide**.
+  3,3–3,6 Mo ; jusqu'à -28 % sur l'application complète).
+- **Taille** : 2 à 10 Ko par exécutable contre 128–153 Ko pour Rust (`-O3`, strippé) — **13,6× à 64× plus petit**
+  (13,6× pour l'application complète 10 240 / 139 264 o ; 64× pour `big_vec_5M` 2 048 / 131 072 o).
+- **Compilation** : 9 à 20 ms contre 157–350 ms pour Rust — **10× à 19× plus rapide**
+  (10,1× pour `fib(38)`, 19,0× pour `sum_50M`, 17,6× pour l'application complète).
 - **Face à Python 3.11** : de 3,5× (sieve 5M) à 822× (sum_50M), la plupart des charges entre 30× et 150×.
+- **Ordres de grandeur** : RAM 2,4–2,7 Mo de base (3,3–3,6 Mo pour Rust), taille 2–10 Ko
+  (128–153 Ko), compilation 9–20 ms (157–350 ms).
