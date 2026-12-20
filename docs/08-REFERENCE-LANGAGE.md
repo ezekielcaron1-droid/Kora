@@ -1,4 +1,4 @@
-# Kora — Référence du langage (V0.2, état implémenté)
+# Kora — Référence du langage (V0.5, état implémenté)
 
 > Ce document décrit ce que le compilateur **accepte et exécute réellement** aujourd'hui
 > (backend natif x86-64 et VM). Les propositions de `docs/03-DESIGN-SYNTAXE-ET-IA.md`
@@ -1070,7 +1070,7 @@ résultats.
   fonctionnalités avancées et les formes rapides restent sur l'AST) ; les boucles lourdes ne
   bénéficient pas encore d'un gain mesurable.
 
-## 14. Limites actuelles (V0.2)
+## 14. Limites actuelles (V0.5)
 
 - Pas de ramasse-miettes ni de libération des chaînes allouées dynamiquement ; les
   `vec`/`table` locaux sont libérés en fin de fonction (RAII), pas les chaînes.

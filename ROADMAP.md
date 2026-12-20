@@ -4,31 +4,33 @@ Synthèse des retours externes (quatre relectures du dépôt en décembre 2026) 
 réel du code, vérifié par la suite de tests. La référence du langage à jour reste
 [`docs/08-REFERENCE-LANGAGE.md`](docs/08-REFERENCE-LANGAGE.md).
 
-## Déjà fait (v0.1.0 → v0.4.0)
+## Déjà fait (v0.1.0 → v0.5.0)
 
-- **v0.4.0 (VM + DX)** : fast-paths VM alignés sur le natif (récursion pure forme `fib` :
-  `kora run examples/fib.kora` ≈ 0,12 s ; boucle de Collatz ≈ 0,09 s ; sommes `for i in a..b
-  { s += i }` O(1) ≈ 0,008 s) ; diagnostics avec extrait de code souligné (`^^^`) pour
-  lexer/parseur/vérificateur ; `kora explain E0xxx` / `kora --explain E0xxx` (catalogue
-  E0000-E0315) ; fonctionnalités de langage (enums/`match`, génériques, structures, tuples,
-  slices, modules, closures, `defer`, `const`, destructuration, interpolation) ; **FFI C portable
-  `extern "C"`** (PE32+ via `ucrtbase.dll`, ELF dynamique `libc`/`libm` avec trampolines ABI
-  Win64 → SysV) ; serveur **LSP** `kora lsp` (diagnostics, survol, complétion, formatage) ;
-  **symboles de debug** `kora build -g|--debug` (table COFF pour PE32+, DWARF v4 + `.symtab`
-  pour ELF64, statique et dynamique) ; **stdlib étendue, lot 1** (VM uniquement, refus natif
-  explicite : chemins `path_join`/`path_basename`/`path_dirname`/`path_ext`, hasard
+- **v0.5.0 (langage, outillage et VM à bytecode)** : fonctionnalités de langage en VM
+  (enums/`match`/`Option`/`Result`, génériques, structures, tuples, slices, modules `mod`/`pub`,
+  closures, `defer`, `const`, destructuration, interpolation) ; **FFI C portable `extern "C"`**
+  (PE32+ via `ucrtbase.dll`, ELF dynamique `libc`/`libm` avec trampolines ABI Win64 → SysV) ;
+  serveur **LSP** `kora lsp` (diagnostics, survol, complétion, formatage) ; **symboles de
+  debug** `kora build -g|--debug` (table COFF pour PE32+, DWARF v4 + `.symtab` pour ELF64,
+  statique et dynamique) ; **stdlib étendue** (VM uniquement, refus natif explicite : chemins
+  `path_join`/`path_basename`/`path_dirname`/`path_ext`, hasard
   `random_seed`/`random_int`/`random_f64`, `unix_ms`, `json_escape`, `format_f64` ;
   collections `map_*`/`set_*`/`queue_*` ; JSON plat `json_valid`/`json_has`/`json_get_str`/
   `json_get_int` ; réseau TCP client `net_*`) ; **VM à bytecode** (premier jet : sous-ensemble
   noyau compilé en instructions avec repli à parité sur l'interpréteur d'AST, `kora run` ;
   pas de JIT, `tests/test_bytecode.py` 111 cas). Voir CHANGELOG.md.
-- **Restant à faire (listes v0.4.0)** : JIT et extension du bytecode au reste du langage ;
-  natif : accès de champs
-  hors motif, enums/`match`, génériques, structures, tuples, slices, closures, `defer`,
-  destructuration, interpolation et équivalents natifs de la stdlib étendue ; stdlib : JSON
-  typé imbriqué, serveur TCP ; réduction de la taille ELF ; SIMD/vectorisation réelle ;
-  allocation de registres avancée ; packaging Linux/scoop/winget ; auto-hébergement ;
-  macOS (Mach-O) et ARM64.
+- **Restant à faire (listes v0.5.0)** : JIT et extension du bytecode au reste du langage ;
+  natif : accès de champs hors motif, enums/`match`, génériques, structures, tuples, slices,
+  closures, `defer`, destructuration, interpolation et équivalents natifs de la stdlib
+  étendue ; stdlib : JSON typé imbriqué, serveur TCP ; réduction de la taille ELF ;
+  SIMD/vectorisation réelle ; allocation de registres avancée ; packaging Linux/scoop/winget ;
+  auto-hébergement ; macOS (Mach-O) et ARM64.
+
+- **v0.4.0 (VM + DX)** : fast-paths VM alignés sur le natif (récursion pure forme `fib` :
+  `kora run examples/fib.kora` ≈ 0,12 s ; boucle de Collatz ≈ 0,09 s ; sommes `for i in a..b
+  { s += i }` O(1) ≈ 0,008 s) ; diagnostics avec extrait de code souligné (`^^^`) pour
+  lexer/parseur/vérificateur ; `kora explain E0xxx` / `kora --explain E0xxx` (catalogue
+  E0000-E0315) ; `for x in vec` compilé nativement (PE32+ et ELF64). Voir CHANGELOG.md.
 
 - **v0.3.0 (durcissement, liste de corrections v0.2.0)** : compteur de profondeur d'appel
   natif (panic rc 101 à 10 000 appels, parité VM) ; littéral `-9223372036854775808`

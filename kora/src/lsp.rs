@@ -661,7 +661,7 @@ impl Server {
         match method.as_str() {
             "initialize" => {
                 if let Some(id) = id {
-                    let result = "{\"capabilities\": {\"textDocumentSync\": {\"openClose\": true, \"change\": 1, \"save\": {\"includeText\": true}}, \"hoverProvider\": true, \"completionProvider\": {\"triggerCharacters\": [\".\", \" \"]}, \"documentFormattingProvider\": true}, \"serverInfo\": {\"name\": \"kora-lsp\", \"version\": \"0.4.0\"}}";
+                    let result = "{\"capabilities\": {\"textDocumentSync\": {\"openClose\": true, \"change\": 1, \"save\": {\"includeText\": true}}, \"hoverProvider\": true, \"completionProvider\": {\"triggerCharacters\": [\".\", \" \"]}, \"documentFormattingProvider\": true}, \"serverInfo\": {\"name\": \"kora-lsp\", \"version\": \"0.5.0\"}}";
                     send(out, &response(&id_text(id), result));
                 }
             }

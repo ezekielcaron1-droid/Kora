@@ -3,7 +3,7 @@
 **Le langage compilé, sûr et ultra-léger — avec un backend x86-64 écrit de zéro, sans CRT.**
 
 [![Licence MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.4.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v0.5.0-blue.svg)](CHANGELOG.md)
 [![Plateforme](https://img.shields.io/badge/plateforme-Windows%20%7C%20Linux%20x86--64-lightgrey.svg)](#prérequis)
 [![Dépendances](https://img.shields.io/badge/dépendances-aucune-brightgreen.svg)](kora/Cargo.toml)
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-blue.svg)](.github/workflows/ci.yml)
@@ -32,13 +32,13 @@ Aucune installation, aucun runtime : un `.exe` Windows x86-64 et c'est tout.
 | Ce que vous voulez | Comment |
 | :--- | :--- |
 | **Le compilateur** | [kora.exe](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/kora.exe) (~840 Ko, Windows x86-64, joint à la dernière release) — ou en PowerShell : `irm https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/kora.exe -OutFile kora.exe` |
-| **Archive de distribution** | [Kora-v0.4.0-win64.zip](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.4.0-win64.zip) (+ [`.sha256`](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.4.0-win64.zip.sha256)) : `bin\kora.exe`, exemples, apps, docs — ou `.\scripts\download.ps1` pour la télécharger et l'extraire dans le dossier courant |
+| **Archive de distribution** | [Kora-v0.5.0-win64.zip](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.5.0-win64.zip) (+ [`.sha256`](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.5.0-win64.zip.sha256)) : `bin\kora.exe`, exemples, apps, docs — ou `.\scripts\download.ps1` pour la télécharger et l'extraire dans le dossier courant |
 | **Tout le code source** | [Kora-main.zip](https://github.com/ezekielcaron1-droid/Kora/archive/refs/heads/main.zip) (sans binaire : compiler avec `.\scripts\build.ps1`, Rust requis) |
 | **Binaires compilés par la CI** | Onglet **Actions** → dernier run → artefact `Kora-win64` (Windows) ou `Kora-linux-x64` (Linux) |
 
 > Astuce : une fois `kora.exe` téléchargé, `.\kora.exe build mon_prog.kora -o mon_prog.exe` produit un exécutable natif autonome.
 > Le binaire n'est plus versionné dans Git (pour éviter un `.exe` obsolète dans les sources) : il est publié par les [releases](../../releases) et reconstruit par `.\scripts\build.ps1`.
-> Vérifiez l'archive de release avec le fichier `.sha256` joint : `Get-FileHash .\Kora-v0.4.0-win64.zip -Algorithm SHA256`.
+> Vérifiez l'archive de release avec le fichier `.sha256` joint : `Get-FileHash .\Kora-v0.5.0-win64.zip -Algorithm SHA256`.
 
 ## Démarrage express
 
@@ -176,7 +176,7 @@ Le PE32+ importe la vraie bibliothèque (`ucrtbase.dll` par défaut) ; sous Linu
 un message explicite. Détails : [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LANGAGE.md)
 § 5 terdecies et [docs/07-WIN32-FFI.md](docs/07-WIN32-FFI.md) § 6.
 
-## Ce que Kora sait faire (V0.4.0)
+## Ce que Kora sait faire (V0.5.0)
 
 | Domaine | Détail |
 | :--- | :--- |
@@ -371,7 +371,7 @@ Kora/
 ├── scripts/
 │   ├── build.ps1                    # cargo build + copie vers bin\kora.exe
 │   ├── test.ps1                     # batteries + typage + audit sécurité + différentiel (-Bench, -All pour les benchmarks)
-│   ├── package.ps1                  # release\Kora-v0.4.0-win64.zip + .sha256
+│   ├── package.ps1                  # release\Kora-v0.5.0-win64.zip + .sha256
 │   └── download.ps1                 # télécharge et extrait l'archive de la dernière release
 ├── release/                         # archive générée (non versionnée)
 └── .github/workflows/
@@ -389,7 +389,7 @@ compilateur C. Sans Rust, utilisez le `kora.exe` publié dans les releases.
 .\build.bat          # cargo build --release + copie vers bin\kora.exe
 .\test.bat           # batteries + typage + audit sécurité + différentiel natif/VM
 .\test.bat -Bench    # ajoute les 6 suites de benchmarks (nécessite rustc)
-.\scripts\package.ps1   # fabrique release\Kora-v0.4.0-win64.zip (+ SHA256)
+.\scripts\package.ps1   # fabrique release\Kora-v0.5.0-win64.zip (+ SHA256)
 ```
 
 Ou avec cargo directement :
@@ -461,10 +461,10 @@ kora lsp                            serveur LSP (JSON-RPC 2.0 sur stdin/stdout) 
 | [SECURITY.md](SECURITY.md) | Ce qui est garanti à l'exécution (natif et VM), ce qui ne l'est pas, comment signaler un problème |
 | [ROADMAP.md](ROADMAP.md) | Feuille de route : fait, priorités 1 à 3, ce qui n'est pas prévu |
 | [BENCHMARKS.md](BENCHMARKS.md) | Résultats consolidés, méthodologie, historique des passes |
-| [CHANGELOG.md](CHANGELOG.md) | Nouveautés des versions (v0.3.0 durcissement, v0.2.0 backend Linux, v0.1.0) |
+| [CHANGELOG.md](CHANGELOG.md) | Nouveautés des versions (v0.5.0 langage et outillage, v0.4.0 VM + DX, v0.3.0 durcissement, v0.2.0 backend Linux, v0.1.0) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Mise en route, style, recettes pour ajouter builtins / fonctions Win32, publier une version |
 
-## Limites connues (v0.4.0)
+## Limites connues (v0.5.0)
 
 - **Deux cibles natives x86-64** : Windows (PE32+, API Win32 `*A` ANSI, comportement par défaut
   sur hôte Windows) et Linux (`--target linux`, ELF64 zéro libc : syscalls directs via les shims
