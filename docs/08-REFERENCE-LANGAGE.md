@@ -909,6 +909,8 @@ kora cost  <fichier.kora> [--json]    Analyse boucles vectorisables et allocatio
 kora ast   <fichier.kora> [--json]    Exporte l'AST en JSON (pour IA)
 kora fmt   <fichier.kora>             Formate en syntaxe canonique (sur stdout)
 kora lsp                              Lance le serveur LSP (JSON-RPC 2.0 sur stdin/stdout)
+kora test  <fichier.kora>             Exécute les fonctions `test_*` en VM (PASS/FAIL,
+                                      code 0 si tout passe, 1 sinon)
 kora run   <fichier.kora>             Exécute via la VM Kora (bytecode pour le sous-ensemble
                                       noyau, sinon interpréteur d'AST)
 kora build <fichier.kora> [--target windows|linux] [-o sortie] [-g|--debug]
@@ -926,7 +928,8 @@ kora build <fichier.kora> [--target windows|linux] [-o sortie] [-g|--debug]
   automatiquement si le programme utilise une fonction Win32 hors kernel32 (cible Windows).
 - **Symboles de debug** : `-g` ou `--debug` (avant ou après le fichier) ajoute les tables de
   debug (voir § 13 quater). Sans ce drapeau, les binaires sont **inchangés** (mêmes octets).
-- Codes de sortie : `0` succès, `1` erreur (compilation/VM), `101` panic à l'exécution.
+- Codes de sortie : `0` succès, `1` erreur (compilation/VM) ou test en échec (`kora test`),
+  `101` panic à l'exécution.
 
 ### 13 bis. Cible Linux (`--target linux`, ELF64, zéro libc par défaut)
 
@@ -1070,6 +1073,54 @@ résultats.
   fonctionnalités avancées et les formes rapides restent sur l'AST) ; les boucles lourdes ne
   bénéficient pas encore d'un gain mesurable.
 
+### 13 sexies. Tests intégrés (`kora test`)
+
+`kora test <fichier.kora>` exécute les fonctions de test du fichier : toute fonction dont le nom
+commence par `test_` et **sans paramètre**, dans l'ordre de déclaration. Chaque test tourne dans
+une **VM isolée** (nouvelle instance, sortie `print` capturée, `main` n'est pas appelé) ; le
+fichier n'a pas besoin de `main`.
+
+- **Réussite / échec** : un test passe s'il se termine normalement. Les assertions s'écrivent avec
+  `requires` (vérifié à l'entrée de la fonction) ou via toute panique d'exécution (division par
+  zéro, index hors bornes, débordement de pile, `requires` d'une fonction appelée…) : le test est
+  alors `FAIL` avec `Kora panic: ...`. Les tests suivants s'exécutent quand même. Une fonction
+  `test_*` avec paramètres est signalée `FAIL` (`un test `test_*` ne prend pas de parametre`).
+- **Sortie** : `PASS test_nom` ou `FAIL test_nom  (raison)` par test, puis une ligne vide et
+  `Kora test <fichier>: N PASS, M FAIL`. La sortie `print` d'un test est capturée : masquée s'il
+  passe, réaffichée sous le `FAIL` (4 espaces d'indentation) sinon.
+- **Codes de retour** : `0` si tous les tests passent, `1` sinon. Aucun `test_*` : message
+  `Kora test <fichier>: aucun test (fonctions `test_*` sans parametre)` sur stderr, code 1,
+  rien n'est exécuté. Erreur de vérification (types, effets…) : diagnostics sur stderr, aucun
+  test exécuté, code 1.
+- **Contexte** : les constantes `const` de premier niveau sont évaluées et visibles dans les
+  `requires` ; les fonctions et types importés (`import`) sont disponibles ; les builtins de la
+  VM s'appliquent (pas de FFI Win32 ni d'accès mémoire brut). Un test peut capturer dans sa
+  sortie ce que `print` a produit avant le panic.
+- **Exemple** :
+
+  ```kora
+  fn double(x: i64) -> i64
+      return x * 2
+
+  fn test_double() -> i64
+      requires double(21) == 42
+      return 0
+
+  fn test_echec() -> i64
+      requires double(1) == 3
+      return 0
+  ```
+
+  ```
+  PASS test_double
+  FAIL test_echec  (Kora panic: precondition non respectee (requires))
+
+  Kora test exemple.kora: 1 PASS, 1 FAIL
+  ```
+
+- **Tests** : `tests/test_kora_test.py` (stdlib seule, 34 cas) ; exécuté par la CI Windows et
+  Linux.
+
 ## 14. Limites actuelles (V0.5)
 
 - Pas de ramasse-miettes ni de libération des chaînes allouées dynamiquement ; les
@@ -1103,6 +1154,9 @@ résultats.
   (voir § 11.5, § 11.6 et ROADMAP.md).
 - **VM à bytecode** : premier jet couvrant le sous-ensemble noyau de `kora run` (voir
   § 13 quinquies) ; pas de JIT, et repli sur l'interpréteur d'AST hors sous-ensemble.
+- **`kora test`** : pas de filtre par nom, pas de `--watch`, pas de sortie JSON, pas de
+  `kora doc` ni de fichier de configuration `kora.toml` ; les tests s'exécutent uniquement
+  en VM (pas de compilation native des tests).
 - La feuille de route (modules, Unicode `*W`, SIMD `f64`, `match`…) est dans
   [ROADMAP.md](../ROADMAP.md).
 - Sortie standard uniquement (pas de `stderr` dédié), entrée texte par `input()`.

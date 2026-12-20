@@ -434,10 +434,105 @@ fn main() {
                 }
             }
         }
+        "test" => {
+            run_tests(&program, file);
+        }
         _ => {
             print_usage();
             process::exit(1);
         }
+    }
+}
+
+/// `kora test <file.kora>` : execute chaque fonction `test_*` sans parametre dans une VM
+/// isolee (fraiche pour chaque test). La sortie `print` d'un test est capturee et n'est
+/// affichee qu'en cas d'echec (indentation de 4 espaces). Un test reussit s'il se termine
+/// normalement ; `requires` faux ou panic -> FAIL avec le message `Kora panic: ...`.
+/// Code de retour : 0 si tous les tests passent, 1 sinon (echec, aucun test, erreur sema).
+fn run_tests(program: &ast::Program, file: &str) {
+    use std::io::Write;
+
+    let report = sema::check(program);
+    if report.has_errors() {
+        for d in report.diagnostics.iter().filter(|d| d.severity == "error") {
+            eprintln!(
+                "{}:{}:{}: [{} {}] {}",
+                file, d.span.line, d.span.col, d.severity, d.code, d.message
+            );
+        }
+        process::exit(1);
+    }
+
+    let tests: Vec<&ast::FnDef> = program
+        .functions
+        .iter()
+        .filter(|f| f.name.starts_with("test_"))
+        .collect();
+    if tests.is_empty() {
+        eprintln!(
+            "Kora test {}: aucun test (fonctions `test_*` sans parametre)",
+            file
+        );
+        process::exit(1);
+    }
+
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    for f in &tests {
+        if !f.params.is_empty() {
+            failed += 1;
+            println!(
+                "FAIL {}  (un test `test_*` ne prend pas de parametre)",
+                f.name
+            );
+            continue;
+        }
+        let name = f.name.clone();
+        let (res, out) = std::thread::scope(|scope| {
+            match std::thread::Builder::new()
+                .name("kora-test".to_string())
+                .stack_size(64 * 1024 * 1024)
+                .spawn_scoped(scope, || {
+                    let mut vm = vm::Vm::with_cli_args(program, vec![file.to_string()]);
+                    vm.begin_capture();
+                    let r = vm.run_named(&name).map(|_| ());
+                    (r, vm.end_capture())
+                }) {
+                Ok(handle) => handle.join().unwrap_or_else(|_| {
+                    (
+                        Err("débordement de pile (recursion trop profonde)".to_string()),
+                        String::new(),
+                    )
+                }),
+                Err(e) => (
+                    Err(format!("impossible de démarrer la VM: {}", e)),
+                    String::new(),
+                ),
+            }
+        });
+        match res {
+            Ok(()) => {
+                passed += 1;
+                println!("PASS {}", f.name);
+            }
+            Err(e) => {
+                failed += 1;
+                let msg = match vm::panic_message(&e) {
+                    Some(m) => format!("Kora panic: {}", m),
+                    None => format!("Erreur d'exécution: {}", e),
+                };
+                println!("FAIL {}  ({})", f.name, msg);
+                for line in out.lines() {
+                    println!("    {}", line);
+                }
+            }
+        }
+    }
+    println!();
+    println!("Kora test {}: {} PASS, {} FAIL", file, passed, failed);
+    let _ = std::io::stdout().flush();
+    if failed > 0 {
+        process::exit(1);
     }
 }
 
@@ -506,6 +601,7 @@ fn print_usage() {
     eprintln!("  kora fmt   <file.kora>            Formate en syntaxe canonique");
     eprintln!("  kora lsp                          Lance le serveur LSP (JSON-RPC sur stdin/stdout)");
     eprintln!("  kora run   <file.kora>            Exécute via la VM Kora");
+    eprintln!("  kora test  <file.kora>            Exécute les fonctions `test_*` en VM (PASS/FAIL)");
     eprintln!("  kora build <file.kora> -o out.exe Compile en exécutable natif (PE32+ par défaut sur Windows)");
     eprintln!("  kora build <file.kora> --target linux -o out   Compile en exécutable natif Linux x86-64 (ELF64, zéro libc)");
     eprintln!("  kora build <file.kora> --target windows -o out.exe  Force la cible Windows (PE32+, zéro CRT)");

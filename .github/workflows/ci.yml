@@ -82,6 +82,12 @@ jobs:
           python tests/test_bytecode.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Executeur de tests integre (kora test : fonctions test_*, VM isolee)
+        shell: pwsh
+        run: |
+          python tests/test_kora_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Benchmarks Grand Slam + stress
         shell: pwsh
         run: |
@@ -120,6 +126,9 @@ jobs:
 
       - name: VM a bytecode (sous-ensemble noyau, parite AST, repli)
         run: python3 tests/test_bytecode.py
+
+      - name: Executeur de tests integre (kora test)
+        run: python3 tests/test_kora_test.py
 
       - name: Publier le compilateur Linux (artefact telechargeable)
         uses: actions/upload-artifact@v4

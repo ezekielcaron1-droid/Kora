@@ -18,13 +18,16 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   collections `map_*`/`set_*`/`queue_*` ; JSON plat `json_valid`/`json_has`/`json_get_str`/
   `json_get_int` ; réseau TCP client `net_*`) ; **VM à bytecode** (premier jet : sous-ensemble
   noyau compilé en instructions avec repli à parité sur l'interpréteur d'AST, `kora run` ;
-  pas de JIT, `tests/test_bytecode.py` 111 cas). Voir CHANGELOG.md.
+  pas de JIT, `tests/test_bytecode.py` 111 cas) ; **tests intégrés** `kora test` (fonctions
+  `test_*` exécutées en VM isolée, `requires`/panics = échec, sortie `print` capturée,
+  `tests/test_kora_test.py` 34 cas). Voir CHANGELOG.md.
 - **Restant à faire (listes v0.5.0)** : JIT et extension du bytecode au reste du langage ;
   natif : accès de champs hors motif, enums/`match`, génériques, structures, tuples, slices,
   closures, `defer`, destructuration, interpolation et équivalents natifs de la stdlib
   étendue ; stdlib : JSON typé imbriqué, serveur TCP ; réduction de la taille ELF ;
   SIMD/vectorisation réelle ; allocation de registres avancée ; packaging Linux/scoop/winget ;
-  auto-hébergement ; macOS (Mach-O) et ARM64.
+  `kora doc`, `kora test --watch`, `kora.toml` ; auto-hébergement ; macOS (Mach-O) et
+  ARM64.
 
 - **v0.4.0 (VM + DX)** : fast-paths VM alignés sur le natif (récursion pure forme `fib` :
   `kora run examples/fib.kora` ≈ 0,12 s ; boucle de Collatz ≈ 0,09 s ; sommes `for i in a..b
@@ -42,7 +45,8 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   (résolution ~15,6 ms de `GetTickCount64`), découpage ELF en deux segments `PT_LOAD`
   RX (texte + rodata) / RW (bss), tests unitaires Rust (`cargo test`), harnais de tests
   multi-plateforme (binaires `kora.exe` en dur), passes dédiées signalées par `kora cost`,
-  test des callbacks Win32 sur un vrai Windows, fuzzing étendu, `kora test`/`kora doc`/LSP,
+  test des callbacks Win32 sur un vrai Windows, fuzzing étendu, `kora doc`/LSP (`kora test`
+  livré en v0.5.0),
   fonctionnalités de langage (génériques, enums + `match`, `Option`/`Result`, modules,
   closures, slices), FFI C portable, DWARF, JIT / VM rapide, binaires ARM64/Wasm.
 

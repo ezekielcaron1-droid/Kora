@@ -408,6 +408,8 @@ pub struct Vm<'a> {
     /// Connexions reseau TCP ouvertes par `net_connect` (identifiant -> flux).
     net: HashMap<i64, std::net::TcpStream>,
     next_net_id: i64,
+    /// Sortie `print` capturee (mode `kora test`) ; `None` = ecriture directe sur stdout.
+    capture: Option<String>,
 }
 
 impl<'a> Vm<'a> {
@@ -447,12 +449,13 @@ impl<'a> Vm<'a> {
             externs: program.externs.iter().map(|e| e.name.clone()).collect(),
             net: HashMap::new(),
             next_net_id: 1,
+            capture: None,
         }
     }
 
-    pub fn run(&mut self) -> Result<Value, String> {
-        // Constantes de premier niveau : evaluees une fois, dans l'ordre de declaration, avant
-        // l'appel a `main` ; elles sont ensuite visibles dans toutes les fonctions.
+    /// Evalue les constantes de premier niveau, dans l'ordre de declaration ; elles sont
+    /// ensuite visibles dans toutes les fonctions via `self.globals`.
+    fn eval_globals(&mut self) -> Result<(), String> {
         let consts: Vec<&ConstDef> = self.consts.clone();
         let mut genv: HashMap<String, Value> = HashMap::new();
         for c in consts {
@@ -464,7 +467,30 @@ impl<'a> Vm<'a> {
             genv.insert(c.name.clone(), v);
         }
         self.globals = genv;
+        Ok(())
+    }
+
+    pub fn run(&mut self) -> Result<Value, String> {
+        // Constantes de premier niveau evaluees une fois, avant l'appel a `main`.
+        self.eval_globals()?;
         self.call_fn("main", vec![])
+    }
+
+    /// Execute une fonction nommee sans argument, apres evaluation des constantes de premier
+    /// niveau (utilise par `kora test` pour chaque fonction `test_*`).
+    pub fn run_named(&mut self, name: &str) -> Result<Value, String> {
+        self.eval_globals()?;
+        self.call_fn(name, vec![])
+    }
+
+    /// Redirige `print` vers un tampon interne au lieu de stdout (utilise par `kora test`).
+    pub fn begin_capture(&mut self) {
+        self.capture = Some(String::new());
+    }
+
+    /// Retourne la sortie `print` accumulee depuis `begin_capture` et arrete la capture.
+    pub fn end_capture(&mut self) -> String {
+        self.capture.take().unwrap_or_default()
     }
 
     /// Générateur pseudo-aléatoire xorshift64* (déterministe, état 64 bits jamais nul).
@@ -480,8 +506,17 @@ impl<'a> Vm<'a> {
     fn call_fn(&mut self, name: &str, args: Vec<Value>) -> Result<Value, String> {
         match name {
             "print" => {
-                let parts: Vec<String> = args.iter().map(Value::to_display).collect();
-                println!("{}", parts.join(" "));
+                let line = args
+                    .iter()
+                    .map(Value::to_display)
+                    .collect::<Vec<String>>()
+                    .join(" ");
+                if let Some(buf) = self.capture.as_mut() {
+                    buf.push_str(&line);
+                    buf.push('\n');
+                } else {
+                    println!("{}", line);
+                }
                 return Ok(Value::Unit);
             }
             "clock_ms" => {

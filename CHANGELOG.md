@@ -11,7 +11,8 @@ _(Rien pour l'instant.)_
 Priorité **langage, outillage et VM à bytecode** : fonctionnalités de langage (enums/`match`/`Option`/`Result`,
 génériques, structures, tuples, slices, modules `mod`/`pub`, closures, `defer`, `const`,
 destructuration, interpolation), **FFI C portable** (`extern "C"`), serveur **LSP**,
-**symboles de debug** (`-g`), **stdlib étendue** (deux lots) et une première **VM à bytecode**.
+**symboles de debug** (`-g`), **stdlib étendue** (deux lots), une première **VM à bytecode** et un
+exécuteur de tests intégré **`kora test`**.
 Le reste de la liste (JIT, équivalents natifs, JSON imbriqué, équivalents natifs de la
 stdlib, SIMD, packaging…) est reporté et détaillé dans ROADMAP.md.
 
@@ -296,6 +297,22 @@ stdlib, SIMD, packaging…) est reporté et détaillé dans ROADMAP.md.
 - Tests : nouveau `tests/test_bytecode.py` (stdlib seule, **111 cas** : moteur choisi, sorties,
   parité stricte bytecode / AST, panics rc 101, replis, arguments CLI, somme O(1) toujours
   instantanée) ; branché dans les CI Windows et Linux.
+
+### Exécuteur de tests intégré (`kora test`)
+- `kora test <fichier.kora>` exécute chaque fonction `test_*` **sans paramètre** (dans l'ordre de
+  déclaration) dans une **VM isolée** (fraîche pour chaque test, `main` n'est pas appelé). Un
+  test réussit s'il se termine normalement ; `requires` faux, division par zéro, index hors
+  bornes, débordement de pile… le font échouer (`FAIL test_x  (Kora panic: ...)`), et les tests
+  suivants s'exécutent quand même. Un `test_*` avec paramètres est signalé `FAIL`.
+- Sortie : une ligne `PASS test_x` ou `FAIL test_x  (raison)` par test, puis une ligne vide et
+  `Kora test <fichier>: N PASS, M FAIL`. La sortie `print` d'un test est **capturée** : masquée
+  s'il passe, réaffichée sous le `FAIL` (indentée de 4 espaces) sinon.
+- Code de retour : `0` si tous les tests passent, `1` sinon ; aucun `test_*` → message
+  `Kora test <fichier>: aucun test (fonctions `test_*` sans parametre)` sur stderr et code 1 ;
+  erreur de vérification (sema) → diagnostics sur stderr, aucun test exécuté.
+- Un fichier de tests n'a pas besoin de `main` (pas d'avertissement W0001) ; les constantes de
+  premier niveau sont visibles dans les `requires` ; les fonctions importées sont disponibles.
+- `tests/test_kora_test.py` (stdlib seule, 34 cas) ; CI Windows et Linux.
 
 ### Reporté (ROADMAP.md, prochaines versions)
 - JIT et extension de la VM à bytecode au reste du langage (collections, closures, `match`,
