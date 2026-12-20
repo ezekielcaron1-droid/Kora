@@ -473,6 +473,56 @@ pub fn check(program: &Program) -> CheckReport {
             },
         );
     }
+    // --- Stdlib etendue (lot 2, VM uniquement) : collections, JSON plat, reseau TCP ---
+    // Les collections sont passees en `Unknown` (le type `map`/`set`/`queue` n'existe pas
+    // dans le systeme de types) ; les cles sont des `str` pour map/set.
+    let std2_builtins: [(&str, Vec<Type>, Type, bool); 26] = [
+        ("map_new", vec![], Type::Unknown, false),
+        ("map_set", vec![Type::Unknown, Type::Str, Type::Unknown], Type::Unit, false),
+        ("map_get", vec![Type::Unknown, Type::Str], Type::Unknown, false),
+        ("map_has", vec![Type::Unknown, Type::Str], Type::Bool, false),
+        ("map_delete", vec![Type::Unknown, Type::Str], Type::Bool, false),
+        ("map_len", vec![Type::Unknown], Type::I64, false),
+        ("map_key_at", vec![Type::Unknown, Type::I64], Type::Str, false),
+        ("set_new", vec![], Type::Unknown, false),
+        ("set_add", vec![Type::Unknown, Type::Str], Type::Bool, false),
+        ("set_has", vec![Type::Unknown, Type::Str], Type::Bool, false),
+        ("set_remove", vec![Type::Unknown, Type::Str], Type::Bool, false),
+        ("set_len", vec![Type::Unknown], Type::I64, false),
+        ("set_at", vec![Type::Unknown, Type::I64], Type::Str, false),
+        ("queue_new", vec![], Type::Unknown, false),
+        ("queue_push", vec![Type::Unknown, Type::Unknown], Type::Unit, false),
+        ("queue_pop", vec![Type::Unknown], Type::Unknown, false),
+        ("queue_peek", vec![Type::Unknown], Type::Unknown, false),
+        ("queue_len", vec![Type::Unknown], Type::I64, false),
+        ("json_valid", vec![Type::Str], Type::Bool, false),
+        ("json_has", vec![Type::Str, Type::Str], Type::Bool, false),
+        ("json_get_str", vec![Type::Str, Type::Str, Type::Bool], Type::Str, false),
+        ("json_get_int", vec![Type::Str, Type::Str], Type::I64, false),
+        ("net_connect", vec![Type::Str, Type::I64], Type::I64, true),
+        ("net_send", vec![Type::I64, Type::Str], Type::I64, true),
+        ("net_recv", vec![Type::I64, Type::I64], Type::Str, true),
+        ("net_close", vec![Type::I64], Type::Unit, true),
+    ];
+    for (bname, bparams, bret, io) in std2_builtins {
+        let params = bparams
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| (format!("arg{}", i), t, false))
+            .collect();
+        fns.insert(
+            bname.to_string(),
+            FnSig {
+                params,
+                ret_ty: bret,
+                effects: if io {
+                    HashSet::from([Effect::Io])
+                } else {
+                    HashSet::new()
+                },
+            },
+        );
+    }
     // --- Batteries incluses : chaînes, min/max ---
     let str_builtins: [(&str, Vec<Type>, Type); 11] = [
         ("str_find", vec![Type::Str, Type::Str], Type::I64),
@@ -2173,6 +2223,10 @@ fn expr_has_io(expr: &Expr) -> bool {
                 || name == "random_int"
                 || name == "random_f64"
                 || name == "unix_ms"
+                || name == "net_connect"
+                || name == "net_send"
+                || name == "net_recv"
+                || name == "net_close"
                 || args.iter().any(expr_has_io)
         }
         Expr::Binary { lhs, rhs, .. } => expr_has_io(lhs) || expr_has_io(rhs),

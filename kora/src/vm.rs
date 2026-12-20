@@ -64,6 +64,12 @@ pub enum Value {
         table: Rc<RefCell<SoaTable>>,
         index: usize,
     },
+    /// Map associative a cles `str`, ordre trie (deterministe).
+    Map(Rc<RefCell<std::collections::BTreeMap<String, Value>>>),
+    /// Ensemble de `str`, ordre trie.
+    Set(Rc<RefCell<std::collections::BTreeSet<String>>>),
+    /// File FIFO de valeurs.
+    Queue(Rc<RefCell<std::collections::VecDeque<Value>>>),
 }
 
 #[derive(Debug, Clone)]
@@ -142,6 +148,9 @@ impl Value {
             Value::RowRef { table, index } => {
                 format!("{}[{}]", table.borrow().struct_name, index)
             }
+            Value::Map(m) => format!("map(len={})", m.borrow().len()),
+            Value::Set(s) => format!("set(len={})", s.borrow().len()),
+            Value::Queue(q) => format!("queue(len={})", q.borrow().len()),
         }
     }
 }
@@ -390,6 +399,9 @@ pub struct Vm<'a> {
     globals: HashMap<String, Value>,
     /// Fonctions declarees `extern "C"` : indisponibles dans la VM (erreur explicite a l'appel).
     externs: Vec<String>,
+    /// Connexions reseau TCP ouvertes par `net_connect` (identifiant -> flux).
+    net: HashMap<i64, std::net::TcpStream>,
+    next_net_id: i64,
 }
 
 impl<'a> Vm<'a> {
@@ -427,6 +439,8 @@ impl<'a> Vm<'a> {
             consts: program.consts.iter().collect(),
             globals: HashMap::new(),
             externs: program.externs.iter().map(|e| e.name.clone()).collect(),
+            net: HashMap::new(),
+            next_net_id: 1,
         }
     }
 
@@ -766,6 +780,204 @@ impl<'a> Vm<'a> {
                 let x = str_arg_f64(&args, 0);
                 let d = args.get(1).map(|v| v.as_i64()).unwrap_or(2).clamp(0, 17) as usize;
                 return Ok(Value::Str(format!("{:.*}", d, x)));
+            }
+            // --- Stdlib etendue (lot 2, VM uniquement) : collections, JSON plat, reseau ---
+            "map_new" => {
+                return Ok(Value::Map(Rc::new(RefCell::new(std::collections::BTreeMap::new()))));
+            }
+            "map_set" => {
+                if let Some(Value::Map(m)) = args.first() {
+                    let key = str_arg(&args, 1).to_string();
+                    let val = args.get(2).cloned().unwrap_or(Value::Unit);
+                    m.borrow_mut().insert(key, val);
+                }
+                return Ok(Value::Unit);
+            }
+            "map_get" => {
+                if let Some(Value::Map(m)) = args.first() {
+                    let key = str_arg(&args, 1);
+                    if let Some(v) = m.borrow().get(key) {
+                        return Ok(v.clone());
+                    }
+                }
+                return Ok(Value::Int(0));
+            }
+            "map_has" => {
+                let has = match args.first() {
+                    Some(Value::Map(m)) => m.borrow().contains_key(str_arg(&args, 1)),
+                    _ => false,
+                };
+                return Ok(Value::Bool(has));
+            }
+            "map_delete" => {
+                let removed = match args.first() {
+                    Some(Value::Map(m)) => m.borrow_mut().remove(str_arg(&args, 1)).is_some(),
+                    _ => false,
+                };
+                return Ok(Value::Bool(removed));
+            }
+            "map_len" => {
+                let n = match args.first() {
+                    Some(Value::Map(m)) => m.borrow().len() as i64,
+                    _ => 0,
+                };
+                return Ok(Value::Int(n));
+            }
+            "map_key_at" => {
+                let i = args.get(1).map(|v| v.as_i64()).unwrap_or(-1);
+                let key = match args.first() {
+                    Some(Value::Map(m)) if i >= 0 => {
+                        m.borrow().keys().nth(i as usize).cloned().unwrap_or_default()
+                    }
+                    _ => String::new(),
+                };
+                return Ok(Value::Str(key));
+            }
+            "set_new" => {
+                return Ok(Value::Set(Rc::new(RefCell::new(std::collections::BTreeSet::new()))));
+            }
+            "set_add" => {
+                let added = match args.first() {
+                    Some(Value::Set(s)) => s.borrow_mut().insert(str_arg(&args, 1).to_string()),
+                    _ => false,
+                };
+                return Ok(Value::Bool(added));
+            }
+            "set_has" => {
+                let has = match args.first() {
+                    Some(Value::Set(s)) => s.borrow().contains(str_arg(&args, 1)),
+                    _ => false,
+                };
+                return Ok(Value::Bool(has));
+            }
+            "set_remove" => {
+                let removed = match args.first() {
+                    Some(Value::Set(s)) => s.borrow_mut().remove(str_arg(&args, 1)),
+                    _ => false,
+                };
+                return Ok(Value::Bool(removed));
+            }
+            "set_len" => {
+                let n = match args.first() {
+                    Some(Value::Set(s)) => s.borrow().len() as i64,
+                    _ => 0,
+                };
+                return Ok(Value::Int(n));
+            }
+            "set_at" => {
+                let i = args.get(1).map(|v| v.as_i64()).unwrap_or(-1);
+                let key = match args.first() {
+                    Some(Value::Set(s)) if i >= 0 => {
+                        s.borrow().iter().nth(i as usize).cloned().unwrap_or_default()
+                    }
+                    _ => String::new(),
+                };
+                return Ok(Value::Str(key));
+            }
+            "queue_new" => {
+                return Ok(Value::Queue(Rc::new(RefCell::new(std::collections::VecDeque::new()))));
+            }
+            "queue_push" => {
+                if let Some(Value::Queue(q)) = args.first() {
+                    let val = args.get(1).cloned().unwrap_or(Value::Unit);
+                    q.borrow_mut().push_back(val);
+                }
+                return Ok(Value::Unit);
+            }
+            "queue_pop" => {
+                if let Some(Value::Queue(q)) = args.first() {
+                    if let Some(v) = q.borrow_mut().pop_front() {
+                        return Ok(v);
+                    }
+                }
+                return Ok(Value::Unit);
+            }
+            "queue_peek" => {
+                if let Some(Value::Queue(q)) = args.first() {
+                    if let Some(v) = q.borrow().front() {
+                        return Ok(v.clone());
+                    }
+                }
+                return Ok(Value::Unit);
+            }
+            "queue_len" => {
+                let n = match args.first() {
+                    Some(Value::Queue(q)) => q.borrow().len() as i64,
+                    _ => 0,
+                };
+                return Ok(Value::Int(n));
+            }
+            "json_valid" => return Ok(Value::Bool(json_valid(str_arg(&args, 0)))),
+            "json_has" => {
+                let has = json_has(str_arg(&args, 0), str_arg(&args, 1));
+                return Ok(Value::Bool(has));
+            }
+            "json_get_str" => {
+                let raw = args.get(2).map(|v| v.as_bool()).unwrap_or(false);
+                let s = json_get_str(str_arg(&args, 0), str_arg(&args, 1), raw);
+                return Ok(Value::Str(s));
+            }
+            "json_get_int" => {
+                let n = json_get_int(str_arg(&args, 0), str_arg(&args, 1));
+                return Ok(Value::Int(n));
+            }
+            "net_connect" => {
+                let host = str_arg(&args, 0);
+                let port = args.get(1).map(|v| v.as_i64()).unwrap_or(0);
+                if !(1..=65535).contains(&port) {
+                    return Ok(Value::Int(0));
+                }
+                let addr = format!("{}:{}", host, port);
+                let stream = std::net::TcpStream::connect(&addr).and_then(|s| {
+                    let _ = s.set_nodelay(true);
+                    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let _ = s.set_write_timeout(Some(std::time::Duration::from_secs(5)));
+                    Ok(s)
+                });
+                return Ok(match stream {
+                    Ok(s) => {
+                        let id = self.next_net_id;
+                        self.next_net_id += 1;
+                        self.net.insert(id, s);
+                        Value::Int(id)
+                    }
+                    Err(_) => Value::Int(0),
+                });
+            }
+            "net_send" => {
+                use std::io::Write;
+                let h = args.first().map(|v| v.as_i64()).unwrap_or(0);
+                let data = str_arg(&args, 1).to_string();
+                let n = match self.net.get_mut(&h) {
+                    Some(s) => match s.write_all(data.as_bytes()) {
+                        Ok(()) => data.len() as i64,
+                        Err(_) => -1,
+                    },
+                    None => -1,
+                };
+                return Ok(Value::Int(n));
+            }
+            "net_recv" => {
+                use std::io::Read;
+                let h = args.first().map(|v| v.as_i64()).unwrap_or(0);
+                let max = args.get(1).map(|v| v.as_i64()).unwrap_or(4096).clamp(1, 1_048_576) as usize;
+                let mut buf = vec![0u8; max];
+                let n = match self.net.get_mut(&h) {
+                    Some(s) => match s.read(&mut buf) {
+                        Ok(n) => n,
+                        Err(_) => 0,
+                    },
+                    None => 0,
+                };
+                buf.truncate(n);
+                return Ok(Value::Str(String::from_utf8_lossy(&buf).into_owned()));
+            }
+            "net_close" => {
+                let h = args.first().map(|v| v.as_i64()).unwrap_or(0);
+                if let Some(s) = self.net.remove(&h) {
+                    drop(s);
+                }
+                return Ok(Value::Unit);
             }
             // --- Win32 FFI / accès mémoire brut : natif uniquement ---
             // La VM n'a pas accès à Win32 : `win(...)` est un stub silencieux (retourne 0)
@@ -1520,6 +1732,325 @@ fn str_arg(args: &[Value], i: usize) -> &str {
 
 fn str_arg_f64(args: &[Value], i: usize) -> f64 {
     args.get(i).map(|v| v.as_f64()).unwrap_or(0.0)
+}
+
+// --- JSON plat (objet de premier niveau) : validation et lecture de membres ---
+
+struct JsonParser<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn ws(&mut self) {
+        while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\r' | b'\n') {
+            self.i += 1;
+        }
+    }
+
+    fn value(&mut self) -> bool {
+        self.ws();
+        if self.i >= self.b.len() {
+            return false;
+        }
+        match self.b[self.i] {
+            b'{' => self.object(),
+            b'[' => self.array(),
+            b'"' => self.string().is_some(),
+            b't' => self.lit("true"),
+            b'f' => self.lit("false"),
+            b'n' => self.lit("null"),
+            b'-' | b'0'..=b'9' => self.number(),
+            _ => false,
+        }
+    }
+
+    fn lit(&mut self, word: &str) -> bool {
+        if self.b[self.i..].starts_with(word.as_bytes()) {
+            self.i += word.len();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn object(&mut self) -> bool {
+        self.i += 1; // '{'
+        self.ws();
+        if self.i < self.b.len() && self.b[self.i] == b'}' {
+            self.i += 1;
+            return true;
+        }
+        loop {
+            self.ws();
+            if self.i >= self.b.len() || self.b[self.i] != b'"' {
+                return false;
+            }
+            if self.string().is_none() {
+                return false;
+            }
+            self.ws();
+            if self.i >= self.b.len() || self.b[self.i] != b':' {
+                return false;
+            }
+            self.i += 1;
+            if !self.value() {
+                return false;
+            }
+            self.ws();
+            if self.i >= self.b.len() {
+                return false;
+            }
+            match self.b[self.i] {
+                b',' => self.i += 1,
+                b'}' => {
+                    self.i += 1;
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    fn array(&mut self) -> bool {
+        self.i += 1; // '['
+        self.ws();
+        if self.i < self.b.len() && self.b[self.i] == b']' {
+            self.i += 1;
+            return true;
+        }
+        loop {
+            if !self.value() {
+                return false;
+            }
+            self.ws();
+            if self.i >= self.b.len() {
+                return false;
+            }
+            match self.b[self.i] {
+                b',' => self.i += 1,
+                b']' => {
+                    self.i += 1;
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    fn string(&mut self) -> Option<String> {
+        // self.b[self.i] == b'"'
+        self.i += 1;
+        let mut out: Vec<u8> = Vec::new();
+        while self.i < self.b.len() {
+            let c = self.b[self.i];
+            self.i += 1;
+            match c {
+                b'"' => return Some(String::from_utf8_lossy(&out).into_owned()),
+                b'\\' => {
+                    if self.i >= self.b.len() {
+                        return None;
+                    }
+                    let e = self.b[self.i];
+                    self.i += 1;
+                    match e {
+                        b'"' => out.push(b'"'),
+                        b'\\' => out.push(b'\\'),
+                        b'/' => out.push(b'/'),
+                        b'b' => out.push(0x08),
+                        b'f' => out.push(0x0C),
+                        b'n' => out.push(b'\n'),
+                        b'r' => out.push(b'\r'),
+                        b't' => out.push(b'\t'),
+                        b'u' => {
+                            if self.i + 4 > self.b.len() {
+                                return None;
+                            }
+                            let hex = std::str::from_utf8(&self.b[self.i..self.i + 4]).ok()?;
+                            let cp = u32::from_str_radix(hex, 16).ok()?;
+                            self.i += 4;
+                            let ch = if (0xD800..0xDC00).contains(&cp) {
+                                if self.i + 6 > self.b.len()
+                                    || self.b[self.i] != b'\\'
+                                    || self.b[self.i + 1] != b'u'
+                                {
+                                    return None;
+                                }
+                                let hex2 =
+                                    std::str::from_utf8(&self.b[self.i + 2..self.i + 6]).ok()?;
+                                let lo = u32::from_str_radix(hex2, 16).ok()?;
+                                if !(0xDC00..0xE000).contains(&lo) {
+                                    return None;
+                                }
+                                self.i += 6;
+                                0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+                            } else if (0xDC00..0xE000).contains(&cp) {
+                                return None;
+                            } else {
+                                cp
+                            };
+                            let ch = char::from_u32(ch)?;
+                            let mut buf = [0u8; 4];
+                            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                        }
+                        _ => return None,
+                    }
+                }
+                c if c < 0x20 => return None,
+                c => out.push(c),
+            }
+        }
+        None
+    }
+
+    fn number(&mut self) -> bool {
+        if self.i < self.b.len() && self.b[self.i] == b'-' {
+            self.i += 1;
+        }
+        let d0 = self.i;
+        while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+            self.i += 1;
+        }
+        if self.i == d0 {
+            return false;
+        }
+        if self.i < self.b.len() && self.b[self.i] == b'.' {
+            self.i += 1;
+            let f0 = self.i;
+            while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+                self.i += 1;
+            }
+            if self.i == f0 {
+                return false;
+            }
+        }
+        if self.i < self.b.len() && matches!(self.b[self.i], b'e' | b'E') {
+            self.i += 1;
+            if self.i < self.b.len() && matches!(self.b[self.i], b'+' | b'-') {
+                self.i += 1;
+            }
+            let e0 = self.i;
+            while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+                self.i += 1;
+            }
+            if self.i == e0 {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn json_valid(s: &str) -> bool {
+    let mut p = JsonParser { b: s.as_bytes(), i: 0 };
+    if !p.value() {
+        return false;
+    }
+    p.ws();
+    p.i == p.b.len()
+}
+
+/// Valeur d'un membre de premier niveau : (valeur typee, texte brut entre guillemets exclus).
+fn json_member(s: &str, key: &str) -> Option<(Value, String)> {
+    let mut p = JsonParser { b: s.as_bytes(), i: 0 };
+    p.ws();
+    if p.i >= p.b.len() || p.b[p.i] != b'{' {
+        return None;
+    }
+    p.i += 1;
+    p.ws();
+    if p.i < p.b.len() && p.b[p.i] == b'}' {
+        return None;
+    }
+    loop {
+        p.ws();
+        if p.i >= p.b.len() || p.b[p.i] != b'"' {
+            return None;
+        }
+        let k = p.string()?;
+        p.ws();
+        if p.i >= p.b.len() || p.b[p.i] != b':' {
+            return None;
+        }
+        p.i += 1;
+        p.ws();
+        let vstart = p.i;
+        if !p.value() {
+            return None;
+        }
+        let vend = p.i;
+        if k == key {
+            let raw = std::str::from_utf8(&p.b[vstart..vend]).ok()?.to_string();
+            let v = match p.b[vstart] {
+                b'"' => Value::Str(p.string_from(vstart)?),
+                b't' => Value::Bool(true),
+                b'f' => Value::Bool(false),
+                b'n' => Value::Unit,
+                b'{' | b'[' => Value::Str(raw.clone()),
+                _ => {
+                    if raw.contains('.') || raw.contains('e') || raw.contains('E') {
+                        Value::Float(raw.parse::<f64>().unwrap_or(0.0))
+                    } else {
+                        match raw.parse::<i64>() {
+                            Ok(n) => Value::Int(n),
+                            Err(_) => Value::Float(raw.parse::<f64>().unwrap_or(0.0)),
+                        }
+                    }
+                }
+            };
+            return Some((v, raw));
+        }
+        p.ws();
+        if p.i >= p.b.len() {
+            return None;
+        }
+        match p.b[p.i] {
+            b',' => p.i += 1,
+            b'}' => return None,
+            _ => return None,
+        }
+    }
+}
+
+impl<'a> JsonParser<'a> {
+    /// Decode la chaine JSON commencant a `pos` (caractere `"`), sans validation du reste.
+    fn string_from(&self, pos: usize) -> Option<String> {
+        let mut q = JsonParser { b: self.b, i: pos };
+        q.string()
+    }
+}
+
+fn json_has(s: &str, key: &str) -> bool {
+    json_member(s, key).is_some()
+}
+
+fn json_get_str(s: &str, key: &str, raw: bool) -> String {
+    match json_member(s, key) {
+        Some((Value::Str(v), raw_text)) => {
+            if raw {
+                raw_text
+            } else {
+                v
+            }
+        }
+        Some((_v, raw_text)) => raw_text,
+        None => String::new(),
+    }
+}
+
+fn json_get_int(s: &str, key: &str) -> i64 {
+    match json_member(s, key) {
+        Some((Value::Int(n), _)) => n,
+        Some((Value::Float(f), _)) => f as i64,
+        Some((Value::Str(t), _)) => {
+            let t = t.trim();
+            match t.parse::<i64>() {
+                Ok(n) => n,
+                Err(_) => t.parse::<f64>().map(|f| f as i64).unwrap_or(0),
+            }
+        }
+        _ => 0,
+    }
 }
 
 fn str_cmp_bytes(a: &str, b: &str) -> i64 {

@@ -605,7 +605,7 @@ fn nom(param: Type, mut autre: Type) -> TypeRetour !io
   utilise, sinon erreur de compilation (`E0312`–`E0315`) :
   - `!io` (`E0312`) : `print`, `input`, `read_file`, `write_file`, `file_exists`,
     `delete_file`, `env_get`, `arg_*`, `now_ms`, `clock_ms`, `sleep_ms`, `unix_ms`,
-    `random_int`, `random_f64`, `mem_*`… L'effet
+    `random_int`, `random_f64`, `net_*`, `mem_*`… L'effet
     doit aussi être déclaré par toute fonction qui appelle une fonction `!io`.
   - `!alloc` (`E0313`), `!mut` (`E0314`) : reconnus par l'analyse d'effets.
   - `!ffi` (`E0315`) : requis pour `win(...)`, `mem_alloc`, `mem_load*`, `mem_store*`,
@@ -760,11 +760,12 @@ FFI Win32 (user32/gdi32/comdlg32) est réservée à Windows. `mem_alloc`, `mem_l
 La FFI C portable (`extern "C"`) fonctionne sur les deux cibles (PE32+ et ELF dynamique) :
 voir le § 5 terdecies.
 
-### 11.5 Stdlib étendue — lot 1 (VM uniquement)
+### 11.5 Stdlib étendue — lot 1 : chemins, hasard, temps, JSON/formatage (VM uniquement)
 
 Ces builtins sont disponibles avec `kora run` ; le backend natif les **refuse explicitement** à
 la compilation (`Erreur backend natif x86-64: \`nom\` : non supporte par le backend natif
-(utilisez \`kora run\`)`), pour PE32+ comme pour ELF.
+(utilisez \`kora run\`)`), pour PE32+ comme pour ELF. Il en va de même pour tous les builtins
+des lots 1 et 2.
 
 | Builtin | Signature | Effet | Description |
 | :--- | :--- | :--- | :--- |
@@ -786,11 +787,69 @@ la compilation (`Erreur backend natif x86-64: \`nom\` : non supporte par le back
 - **Effets** : `random_int`, `random_f64` et `unix_ms` exigent `!io` (`E0312`) ; chemins,
   `json_escape`, `format_f64` et `random_seed` sont purs (utilisables dans une fonction sans
   effet et dans une `const`).
-- `tests/test_stdlib.py` (stdlib seule, 41 cas) vérifie les sorties de `kora run` (séquence du
-  PRNG recalculée indépendamment en Python), le typage (`E0301`/`E0307`), les effets (`E0312`,
-  y compris dans `const`) et le refus natif (PE32+ et ELF).
-- Non fournis dans ce lot (voir ROADMAP.md) : `HashMap`/`HashSet`/`Queue`, analyse JSON, réseau,
-  équivalents natifs.
+### 11.6 Stdlib étendue — lot 2 : collections, JSON plat, réseau TCP (VM uniquement)
+
+**Collections** (valeurs passées par référence, mutées en place ; ordre **trié** pour `map`/`set`
+donc déterministe ; clés `str`) :
+
+| Builtin | Signature | Effet | Description |
+| :--- | :--- | :--- | :--- |
+| `map_new()` | `→ map` | — | map vide (clés `str`, ordre trié) |
+| `map_set(m, key, value)` | `(map, str, T) → unit` | — | insère ou remplace `key` |
+| `map_get(m, key)` | `(map, str) → T` | — | valeur associée, ou `0` si absente |
+| `map_has(m, key)` | `(map, str) → bool` | — | `key` présente ? |
+| `map_delete(m, key)` | `(map, str) → bool` | — | supprime `key` ; `true` si elle existait |
+| `map_len(m)` | `map → i64` | — | nombre de clés |
+| `map_key_at(m, i)` | `(map, i64) → str` | — | `i`-ème clé (ordre trié) ; `""` hors bornes |
+| `set_new()` | `→ set` | — | ensemble vide de `str` (ordre trié) |
+| `set_add(s, key)` | `(set, str) → bool` | — | ajoute `key` ; `true` si nouvel élément |
+| `set_has(s, key)` | `(set, str) → bool` | — | appartenance |
+| `set_remove(s, key)` | `(set, str) → bool` | — | retire `key` ; `true` si présent |
+| `set_len(s)` | `set → i64` | — | cardinal |
+| `set_at(s, i)` | `(set, i64) → str` | — | `i`-ème élément (ordre trié) ; `""` hors bornes |
+| `queue_new()` | `→ queue` | — | file FIFO vide |
+| `queue_push(q, value)` | `(queue, T) → unit` | — | ajoute en queue |
+| `queue_pop(q)` | `queue → T` | — | retire la tête ; `unit` si vide |
+| `queue_peek(q)` | `queue → T` | — | tête sans retirer ; `unit` si vide |
+| `queue_len(q)` | `queue → i64` | — | taille |
+
+- Les collections n'ont pas de type dédié dans le vérificateur (paramètres `Unknown`) : elles
+  se passent librement aux fonctions (une fonction peut déclarer `m: str` pour recevoir une
+  map, le partage par référence est conservé). `for i in 0..map_len(m)` + `map_key_at(m, i)`
+  permet d'itérer dans un ordre déterministe.
+- `print(map)` affiche `map(len=N)`, `print(set)` `set(len=N)`, `print(queue)` `queue(len=N)`.
+
+**JSON plat** (objet de premier niveau, valeurs scalaires ou brutes) :
+
+| Builtin | Signature | Effet | Description |
+| :--- | :--- | :--- | :--- |
+| `json_valid(s)` | `str → bool` | — | syntaxe JSON valide (objet, tableau, chaîne, nombre, `true`/`false`/`null`) ? |
+| `json_has(s, key)` | `(str, str) → bool` | — | membre `key` présent dans l'objet de premier niveau ? |
+| `json_get_str(s, key, raw)` | `(str, str, bool) → str` | — | valeur du membre : chaîne **décodée** (échappements `\n`, `\uXXXX`, paires de substitution) si `raw == false`, texte JSON brut sinon ; nombres/booléens/`null` → texte brut ; objet/tableau → texte JSON brut ; absent ou JSON invalide → `""` |
+| `json_get_int(s, key)` | `(str, str) → i64` | — | membre entier (flottant tronqué, chaîne numérique acceptée) ; absent → `0` |
+
+- Les accolades d'un JSON littéral dans une chaîne Kora doivent être doublées (`"{{"a": 1}}"`),
+  règle de l'interpolation (§ 5 duodecies) ; `json_escape` produit le texte à insérer entre
+  guillemets (il n'ajoute pas les guillemets).
+- Limite : seul le premier niveau d'un objet est lu (`json_get_str` renvoie le texte brut d'un
+  objet/tableau imbriqué, que l'on peut repasser à `json_has`/`json_get_*`).
+
+**Réseau TCP client** (`!io`) :
+
+| Builtin | Signature | Effet | Description |
+| :--- | :--- | :--- | :--- |
+| `net_connect(host, port)` | `(str, i64) → i64` | `!io` | ouvre une connexion TCP vers `host:port` ; retourne une poignée `> 0`, ou `0` en cas d'échec (port hors `1..=65535`, hôte invalide, connexion refusée) ; délais de lecture/écriture 5 s |
+| `net_send(h, data)` | `(i64, str) → i64` | `!io` | envoie tous les octets ; nombre d'octets envoyés, `-1` si poignée invalide ou erreur |
+| `net_recv(h, max)` | `(i64, i64) → str` | `!io` | lit jusqu'à `max` octets (borné à `1..=1048576`) ; renvoie `""` en fin de flux (EOF), sur erreur ou poignée invalide |
+| `net_close(h)` | `i64 → unit` | `!io` | ferme la connexion (sans effet si la poignée est inconnue) |
+
+- Boucle de lecture jusqu'à EOF : `let mut r = net_recv(h, 1024)` puis `while r != ""`.
+- Pas de serveur TCP ni DNS asynchrone ; une poignée n'est valide que dans le processus courant.
+
+**Tests** : `tests/test_stdlib.py` (stdlib seule, 97 cas dont serveur TCP loopback local en
+Python) vérifie les sorties de `kora run` (séquence du PRNG recalculée indépendamment en
+Python), le typage (`E0301`/`E0307`), les effets (`E0312`, y compris dans `const` et pour
+`net_*`) et le refus natif des 36 builtins (PE32+ et ELF).
 
 ## 12. Sécurité à l'exécution (natif **et** VM, parité garantie)
 
@@ -988,11 +1047,13 @@ symboles de debug au binaire natif. Sans le drapeau, la sortie est **strictement
   (ABI Win64) ; `snprintf`/`sprintf` absents d'`ucrtbase.dll` ; sous Linux, un extern rend
   l'ELF dynamique (voir § 5 terdecies).
   le reste du langage et des builtins est identique (voir § 13 bis).
-- **Stdlib étendue (lot 1)** : `path_join`, `path_basename`, `path_dirname`, `path_ext`,
-  `random_seed`, `random_int`, `random_f64`, `unix_ms`, `json_escape`, `format_f64` ne sont
+- **Stdlib étendue (lots 1 et 2)** : `path_join`, `path_basename`, `path_dirname`, `path_ext`,
+  `random_seed`, `random_int`, `random_f64`, `unix_ms`, `json_escape`, `format_f64`,
+  collections `map_*`/`set_*`/`queue_*`, JSON plat `json_valid`/`json_has`/`json_get_str`/
+  `json_get_int` et réseau TCP client `net_connect`/`net_send`/`net_recv`/`net_close` ne sont
   disponibles qu'en VM (`kora run`) ; le backend natif les refuse par une erreur explicite
-  (PE32+ et ELF). `HashMap`/`HashSet`/`Queue`, analyse JSON et réseau ne sont pas encore
-  fournis (voir § 11.5 et ROADMAP.md).
+  (PE32+ et ELF). Pas encore fournis : JSON typé imbriqué, serveur TCP, équivalents natifs
+  (voir § 11.5, § 11.6 et ROADMAP.md).
 - La feuille de route (modules, Unicode `*W`, SIMD `f64`, `match`…) est dans
   [ROADMAP.md](../ROADMAP.md).
 - Sortie standard uniquement (pas de `stderr` dédié), entrée texte par `input()`.

@@ -10,8 +10,8 @@ _(Rien pour l'instant.)_
 
 Priorité **VM (`kora run`)** et **expérience développeur**, puis les fonctionnalités de langage,
 la FFI C portable (`extern "C"`), le serveur LSP, les symboles de debug et un premier lot de
-stdlib étendue ; le reste de la liste v0.4.0 (collections, réseau, bytecode/JIT…) est reporté
-et détaillé dans ROADMAP.md.
+stdlib étendue (deux lots) ; le reste de la liste v0.4.0 (JSON imbriqué, équivalents natifs,
+bytecode/JIT…) est reporté et détaillé dans ROADMAP.md.
 
 ### VM plus rapide (fast-paths alignés sur le backend natif)
 - **Récursion pure de forme `fib`** (`if n <= k { return n }; return f(n - d1) + f(n - d2)`) :
@@ -266,15 +266,39 @@ et détaillé dans ROADMAP.md.
 - VM (`vm.rs`) : état `rng` (xorshift64\*), `next_random`, bras dans `call_fn`.
 - Backend natif (`x64_pe.rs`) : refus explicite des 10 builtins (`\`nom\` : non supporte par le
   backend natif (utilisez \`kora run\`)`), PE32+ comme ELF.
-- Tests : nouveau `tests/test_stdlib.py` (stdlib seule, 41 cas : sorties de `kora run`,
-  séquence xorshift64\* recalculée en Python, bornes, reproductibilité, typage, effets, refus
-  natif PE et ELF) ; branché dans la CI Windows.
+- Tests : nouveau `tests/test_stdlib.py` (stdlib seule : sorties de `kora run`, séquence
+  xorshift64\* recalculée en Python, bornes, reproductibilité, typage, effets, refus natif
+  PE et ELF) ; branché dans la CI Windows.
+
+### Stdlib étendue — lot 2 (collections, JSON plat, réseau TCP ; VM uniquement, rejet natif)
+- **Collections** (`vm.rs` : variantes `Value::Map`/`Set`/`Queue`, `Rc<RefCell<…>>`) :
+  `map_new`/`map_set`/`map_get`/`map_has`/`map_delete`/`map_len`/`map_key_at`
+  (`BTreeMap`, ordre trié déterministe, `map_get` absent → `0`), `set_new`/`set_add`/
+  `set_has`/`set_remove`/`set_len`/`set_at` (`BTreeSet`), `queue_new`/`queue_push`/
+  `queue_pop`/`queue_peek`/`queue_len` (`VecDeque` ; `queue_pop`/`queue_peek` vide → `unit`).
+  Partagées par référence entre fonctions (Rc) ; `print` affiche `map(len=N)` /
+  `set(len=N)` / `queue(len=N)`.
+- **JSON plat** (parseur JSON récursif en Rust dans `vm.rs`, validation complète, chaînes
+  `\uXXXX` + paires de substitution) : `json_valid(s)`, `json_has(s, key)`,
+  `json_get_str(s, key, raw)` (chaîne décodée ou texte brut ; scalaire/objet/tableau → texte
+  brut ; absent → `""`), `json_get_int(s, key)` (tronqué, chaîne numérique acceptée,
+  absent → `0`). Seul le premier niveau d'un objet est lu.
+- **Réseau TCP client** (`std::net::TcpStream`, poignées `i64` dans `Vm`, `!io`) :
+  `net_connect(host, port)` (poignée `> 0` ou `0` en échec, délais 5 s),
+  `net_send(h, data)` (octets envoyés ou `-1`), `net_recv(h, max)` (`max` borné à
+  `1..=1048576`, `""` à l'EOF/erreur), `net_close(h)`.
+- `sema.rs` : 26 signatures (paramètres de collection en `Unknown`, `!io` pour `net_*`,
+  listés dans `expr_has_io`) ; `x64_pe.rs` : refus natif explicite des 26 noms (PE32+ et ELF).
+- Tests : `tests/test_stdlib.py` étendu à **97 cas** (collections, clés triées, partage par
+  référence, JSON valide/invalide/membres/Unicode aller-retour `json_escape`, réseau TCP
+  avec serveur loopback local : ping/pong, lecture jusqu'à EOF, poignées invalides, typage
+  `E0301`/`E0307`, effets `E0312` pour `net_*`, refus natif des 36 builtins).
 
 ### Reporté (ROADMAP.md, prochaines versions)
 - Bytecode VM / JIT ; équivalents natifs des fonctionnalités VM-only (enums/`match`,
   génériques, structures, tuples, slices, closures, `defer`, destructuration, interpolation,
-  stdlib étendue lot 1).
-- Hash map/set/queues, analyse JSON, réseau ; accès de champs hors motif en natif.
+  stdlib étendue).
+- JSON typé imbriqué, serveur TCP ; accès de champs hors motif en natif.
 - Taille ELF, vectorisation SIMD, allocation de registres, packaging Linux/scoop/winget,
   auto-hébergement, macOS/ARM64.
 

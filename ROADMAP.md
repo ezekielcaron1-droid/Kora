@@ -17,13 +17,14 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   **symboles de debug** `kora build -g|--debug` (table COFF pour PE32+, DWARF v4 + `.symtab`
   pour ELF64, statique et dynamique) ; **stdlib étendue, lot 1** (VM uniquement, refus natif
   explicite : chemins `path_join`/`path_basename`/`path_dirname`/`path_ext`, hasard
-  `random_seed`/`random_int`/`random_f64`, `unix_ms`, `json_escape`, `format_f64`). Voir
-  CHANGELOG.md.
+  `random_seed`/`random_int`/`random_f64`, `unix_ms`, `json_escape`, `format_f64` ;
+  collections `map_*`/`set_*`/`queue_*` ; JSON plat `json_valid`/`json_has`/`json_get_str`/
+  `json_get_int` ; réseau TCP client `net_*`). Voir CHANGELOG.md.
 - **Restant à faire (listes v0.4.0)** : bytecode VM/JIT complet ; natif : accès de champs
   hors motif, enums/`match`, génériques, structures, tuples, slices, closures, `defer`,
-  destructuration, interpolation et équivalents natifs de la stdlib étendue ; stdlib : hash
-  map, set, queues, analyse JSON, réseau ; réduction de la taille ELF ; SIMD/vectorisation
-  réelle ; allocation de registres avancée ; packaging Linux/scoop/winget ; auto-hébergement ;
+  destructuration, interpolation et équivalents natifs de la stdlib étendue ; stdlib : JSON
+  typé imbriqué, serveur TCP ; réduction de la taille ELF ; SIMD/vectorisation réelle ;
+  allocation de registres avancée ; packaging Linux/scoop/winget ; auto-hébergement ;
   macOS (Mach-O) et ARM64.
 
 - **v0.3.0 (durcissement, liste de corrections v0.2.0)** : compteur de profondeur d'appel

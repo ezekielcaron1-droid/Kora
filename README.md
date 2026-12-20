@@ -185,7 +185,7 @@ un message explicite. Détails : [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENC
 | **Effets** | Fonctions pures par défaut ; `!io`, `!alloc`, `!mut`, `!ffi` déclarés et vérifiés (`E0312`–`E0315`) |
 | **Opérateurs** | Arithmétique, comparaisons, `and` / `or` / `not`, bit à bit `& \| ^ << >>`, `+= -= *= /=`, littéraux décimaux / `0x` / `0b` / `0o` / scientifiques |
 | **Chaînes** | `+`, `*`, comparaisons, `\n \r \t \0 \" \\`, 11 builtins (`str_find`, `str_starts_with`, `str_ends_with`, `str_cmp`, `str_upper`, `str_lower`, `str_trim`, `str_repeat`, `str_char`, `str_code`, `str_from_code`) |
-| **Builtins** | `print`, `len`, `min`, `max`, `abs`, math (`sqrt`, `sin`, `cos`, `exp`, `ln`, `pow`…), `vec[T](n, val)` ; **stdlib étendue (VM uniquement)** : `path_join`, `path_basename`, `path_dirname`, `path_ext`, `random_seed`, `random_int`, `random_f64`, `unix_ms`, `json_escape`, `format_f64` |
+| **Builtins** | `print`, `len`, `min`, `max`, `abs`, math (`sqrt`, `sin`, `cos`, `exp`, `ln`, `pow`…), `vec[T](n, val)` ; **stdlib étendue (VM uniquement)** : `path_join`, `path_basename`, `path_dirname`, `path_ext`, `random_seed`, `random_int`, `random_f64`, `unix_ms`, `json_escape`, `format_f64` ; collections (`map_*`, `set_*`, `queue_*`), JSON plat (`json_valid`, `json_has`, `json_get_str`, `json_get_int`), réseau TCP client (`net_connect`, `net_send`, `net_recv`, `net_close`) |
 | **Sûreté** | Bornes (y compris pour un `vec` passé en paramètre), division/modulo par zéro, `i64::MIN / -1` enveloppant comme la VM, allocation invalide, profondeur d'appel plafonnée à 10 000 (compteur natif, comme la VM), préconditions `requires` vérifiées à l'exécution : `Kora panic: ...`, code de sortie 101, **mêmes messages en natif et en VM** ; typage vérifié (`E0303`-`E0308`), effets (`E0312`-`E0315`) ; contrat détaillé dans [SECURITY.md](SECURITY.md) |
 | **Mémoire** | Pas de ramasse-miettes : `vec` / `table` libérés en fin de portée ou de bloc `region` (`VirtualFree`), tampon `stdout` de 16 Ko, helpers runtime émis seulement si utilisés |
 | **Natif** | x86-64 PE32+ sans CRT (Windows) et ELF64 sans libc (`--target linux`), allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 et FFI C portable `extern "C"` (cible Windows) ; ELF dynamique (`libc`/`libm`, trampolines ABI) avec `extern "C"` sous Linux |
@@ -478,12 +478,14 @@ kora lsp                            serveur LSP (JSON-RPC 2.0 sur stdin/stdout) 
   La VM ne connaît pas non plus `env_get`, `input`, les builtins de fichiers ni `mem_*`/
   `now_ms`/`sleep_ms` (`kora run` renvoie une erreur explicite) : ces programmes s'exécutent
   en natif (PE32+ ou ELF).
-- **Stdlib étendue (lot 1, VM uniquement)** : `path_join`, `path_basename`, `path_dirname`,
-  `path_ext`, `random_seed`, `random_int`, `random_f64`, `unix_ms`, `json_escape` et
-  `format_f64` fonctionnent avec `kora run` (PRNG xorshift64\* déterministe, graine
-  réinitialisable par `random_seed`) ; le backend natif les refuse explicitement (pas de
-  binaire silencieusement faux). `HashMap`/`HashSet`/`Queue`, analyse JSON et réseau restent
-  à faire.
+- **Stdlib étendue (lots 1 et 2, VM uniquement)** : `path_join`, `path_basename`,
+  `path_dirname`, `path_ext`, `random_seed`, `random_int`, `random_f64`, `unix_ms`,
+  `json_escape`, `format_f64`, collections `map_*`/`set_*`/`queue_*` (ordre trié
+  déterministe, partagées par référence), JSON plat (`json_valid`, `json_has`,
+  `json_get_str`, `json_get_int` — premier niveau d'un objet) et réseau TCP client `net_*`
+  (`!io`, poignée `i64`) fonctionnent avec `kora run` ; le backend natif les refuse
+  explicitement (pas de binaire silencieusement faux). Restent à faire : JSON typé imbriqué,
+  serveur TCP, équivalents natifs.
 - **Symboles de debug (`kora build -g` / `--debug`)** : table COFF (PE32+, pas un fichier PDB) ou
   DWARF v4 + `.symtab` (ELF64) avec noms et tailles des fonctions et lignes des statements ;
   pas de variables locales ni de types ; sans `-g`, binaires inchangés. `tests/test_debug.py`
