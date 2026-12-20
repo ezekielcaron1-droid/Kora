@@ -88,7 +88,7 @@ jobs:
           cp kora/target/release/kora bin/kora
           chmod +x bin/kora
 
-      - name: Backend Linux (ELF x86-64 zero libc) : differentiel vs VM, E/S, panics, format
+      - name: Backend Linux (ELF x86-64 zero libc) - differentiel vs VM, E/S, panics, format
         run: python3 tests/test_linux.py
 
       - name: Publier le compilateur Linux (artefact telechargeable)
