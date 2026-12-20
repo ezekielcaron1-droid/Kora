@@ -11,9 +11,15 @@ const STDOUT_BUF_SIZE: usize = 16384;
 const BSS_HANDLE_OFF: usize = 0;
 const BSS_LEN_OFF: usize = 8;
 const BSS_BUF_OFF: usize = 16;
-/// Tick (ms, GetTickCount64) relevé au démarrage : sert de base à `clock_ms`.
+/// Compteur horodatage relevé au démarrage : sert de base à `clock_ms`.
+/// (PE : GetTickCount64 en ms ; ELF : CLOCK_MONOTONIC en ns, converti en ms.)
 const BSS_START_TICK_OFF: usize = 16 + STDOUT_BUF_SIZE;
-pub const BSS_TOTAL_SIZE: usize = 24 + STDOUT_BUF_SIZE;
+/// Profondeur d'appel courante (compteur 64 bits) : plafonnée à `MAX_CALL_DEPTH`,
+/// comme la VM, pour paniquer proprement (rc 101) au lieu de déborder la pile native.
+const BSS_CALL_DEPTH_OFF: usize = BSS_START_TICK_OFF + 8;
+pub const BSS_TOTAL_SIZE: usize = 32 + STDOUT_BUF_SIZE;
+/// Profondeur d'appel maximale, alignée sur `vm::MAX_CALL_DEPTH`.
+const MAX_CALL_DEPTH: i64 = 10_000;
 
 const IMP_EXIT_PROCESS: usize = 0;
 const IMP_GET_STD_HANDLE: usize = 1;
@@ -32,8 +38,9 @@ const IMP_GET_ENV_VAR_A: usize = 13;
 const IMP_DELETE_FILE_A: usize = 14;
 #[allow(dead_code)]
 const IMP_GET_MODULE_HANDLE_A: usize = 15;
+const IMP_SET_CONSOLE_OUTPUT_CP: usize = 16;
 
-const KERNEL32_IMPORTS: [&str; 16] = [
+const KERNEL32_IMPORTS: [&str; 17] = [
     "ExitProcess",
     "GetStdHandle",
     "WriteFile",
@@ -50,6 +57,7 @@ const KERNEL32_IMPORTS: [&str; 16] = [
     "GetEnvironmentVariableA",
     "DeleteFileA",
     "GetModuleHandleA",
+    "SetConsoleOutputCP",
 ];
 
 /// GUI / fenêtres (Windows uniquement). Importées dans la table d'imports du PE,
@@ -220,6 +228,7 @@ enum RelocTarget {
     PanicDiv0,
     PanicAlloc,
     PanicRequires,
+    PanicStackOverflow,
     #[allow(dead_code)]
     CodeOffset(usize),
 }
@@ -289,6 +298,7 @@ struct Codegen<'a> {
     panic_div0_offset: usize,
     panic_alloc_offset: usize,
     panic_requires_offset: usize,
+    panic_stack_offset: usize,
     str_pool: Vec<u8>,
     str_map: HashMap<String, StrLit>,
     // Current function state
@@ -396,6 +406,7 @@ impl<'a> Codegen<'a> {
             panic_div0_offset: 0,
             panic_alloc_offset: 0,
             panic_requires_offset: 0,
+            panic_stack_offset: 0,
             str_pool: Vec::new(),
             str_map: HashMap::new(),
             current_fn_name: String::new(),
@@ -560,6 +571,10 @@ impl<'a> Codegen<'a> {
         // Win64 entry point starts with rsp % 16 == 8.
         // sub rsp, 40 aligns rsp to 16 and reserves 32-byte shadow space.
         self.emit(&[0x48, 0x83, 0xEC, 0x28]);
+        // Console en UTF-8 (CP 65001) : les chaînes Kora sont en UTF-8, sans cela les
+        // caractères non-ASCII dépendent de la page de codes console (mojibake).
+        self.emit(&[0xB9, 0x09, 0xFE, 0x00, 0x00]); // mov ecx, 65001
+        self.emit_call_iat(IMP_SET_CONSOLE_OUTPUT_CP);
         // Tick de départ pour `clock_ms` (stocké dans le .bss).
         self.emit_call_iat(IMP_GET_TICK_COUNT64);
         self.emit(&[0x48, 0x89, 0x05]); // mov [rip+BSS_START_TICK_OFF], rax
@@ -2325,6 +2340,27 @@ impl<'a> Codegen<'a> {
         self.panic_alloc_offset = self.emit_panic_stub("Kora panic: allocation invalide\n");
         self.panic_requires_offset =
             self.emit_panic_stub("Kora panic: precondition non respectee (requires)\n");
+        self.panic_stack_offset =
+            self.emit_panic_stub("Kora panic: debordement de pile (recursion trop profonde)\n");
+    }
+
+    /// Incrémente le compteur de profondeur d'appel et panique (rc 101) au-delà de
+    /// `MAX_CALL_DEPTH`, exactement comme la VM. Clobber rax (volatile, jamais un argument).
+    fn emit_depth_enter(&mut self) {
+        self.emit(&[0x48, 0x8B, 0x05]); // mov rax, [rip+depth]
+        self.emit_bss_reloc(BSS_CALL_DEPTH_OFF);
+        self.emit(&[0x48, 0xFF, 0xC0]); // inc rax
+        self.emit(&[0x48, 0x89, 0x05]); // mov [rip+depth], rax
+        self.emit_bss_reloc(BSS_CALL_DEPTH_OFF);
+        self.emit(&[0x48, 0x3D]); // cmp rax, imm32
+        self.emit_i32(MAX_CALL_DEPTH as i32);
+        self.emit_jmp_target(0x87, RelocTarget::PanicStackOverflow); // ja (unsigned > 10000)
+    }
+
+    /// Décrémente le compteur de profondeur d'appel (sans toucher rax : valeur de retour).
+    fn emit_depth_leave(&mut self) {
+        self.emit(&[0x48, 0xFF, 0x0D]); // dec qword [rip+depth]
+        self.emit_bss_reloc(BSS_CALL_DEPTH_OFF);
     }
 
     fn emit_cli_helpers(&mut self) {
@@ -3318,6 +3354,8 @@ impl<'a> Codegen<'a> {
         self.emit(&[0x53, 0x41, 0x54, 0x48, 0x83, 0xEC, 0x28]); // push rbx; push r12; sub rsp, 40
         self.emit(&[0x48, 0x89, 0xCB]);                         // mov rbx, rcx (n)
         self.emit(&[0x45, 0x31, 0xE4]);                         // xor r12d, r12d (acc = 0)
+        // Profondeur d'appel plafonnée à MAX_CALL_DEPTH (parité VM : panic rc 101).
+        self.emit_depth_enter();
         let loop_off = self.code.len();
         if is_fib_shape {
             // cmp rbx, 3; jle .leaf
@@ -3352,6 +3390,8 @@ impl<'a> Codegen<'a> {
             self.patch_rel32(done_patch, done_off);
             self.emit(&[0x49, 0x8D, 0x04, 0x1C]); // lea rax, [r12 + rbx]
         }
+        // Sortie du compteur de profondeur (sans toucher rax = valeur de retour).
+        self.emit_depth_leave();
         // add rsp, 40; pop r12; pop rbx; ret
         self.emit(&[0x48, 0x83, 0xC4, 0x28, 0x41, 0x5C, 0x5B, 0xC3]);
         true
@@ -3683,6 +3723,9 @@ impl<'a> Codegen<'a> {
         self.frame_size_patch = self.code.len();
         self.emit_i32(64);
 
+        // Profondeur d'appel plafonnée à MAX_CALL_DEPTH (parité VM : panic rc 101).
+        self.emit_depth_enter();
+
         // Save used Win64 callee-saved XMM6..XMM15 (full 128-bit via movdqu)
         for xreg in 6u8..next_xmm {
             let _ = self.alloc_anon_slot();
@@ -3777,6 +3820,8 @@ impl<'a> Codegen<'a> {
         for p in self.epilogue_patches.clone() {
             self.patch_rel32(p, epilogue_off);
         }
+        // Sortie du compteur de profondeur (sans toucher rax = valeur de retour).
+        self.emit_depth_leave();
         // Automatic RAII VirtualFree(ptr, 0, MEM_RELEASE) for all locally owned vec/table buffers!
         // Zero memory leaks across multi-function apps & lower Peak RAM.
         if !self.owned_allocs.is_empty() && f.name != "main" {
@@ -6725,6 +6770,7 @@ impl<'a> Codegen<'a> {
                 RelocTarget::PanicDiv0 => text_base + self.panic_div0_offset,
                 RelocTarget::PanicAlloc => text_base + self.panic_alloc_offset,
                 RelocTarget::PanicRequires => text_base + self.panic_requires_offset,
+                RelocTarget::PanicStackOverflow => text_base + self.panic_stack_offset,
                 RelocTarget::CodeOffset(off) => text_base + off,
                 RelocTarget::Fn(name) => {
                     let off = *self
@@ -6917,6 +6963,9 @@ impl<'a> Codegen<'a> {
         pe[opt + 60..opt + 64].copy_from_slice(&(FILE_ALIGN as u32).to_le_bytes()); // SizeOfHeaders
         let subsystem: u16 = if self.uses_gui { 2 } else { 3 };
         pe[opt + 68..opt + 70].copy_from_slice(&subsystem.to_le_bytes()); // Subsystem: 2=WINDOWS (GUI), 3=CUI (Console)
+        // DllCharacteristics : NX_COMPAT (0x0100). Pas de DYNAMICBASE : ET_EXEC / ImageBase fixe
+        // assumé (aucune relocation), documenté dans SECURITY.md.
+        pe[opt + 70..opt + 72].copy_from_slice(&0x0100u16.to_le_bytes());
         pe[opt + 72..opt + 80].copy_from_slice(&0x0010_0000u64.to_le_bytes()); // SizeOfStackReserve
         pe[opt + 80..opt + 88].copy_from_slice(&0x0000_1000u64.to_le_bytes()); // SizeOfStackCommit
         pe[opt + 88..opt + 96].copy_from_slice(&0x0010_0000u64.to_le_bytes()); // SizeOfHeapReserve
@@ -6949,7 +6998,7 @@ impl<'a> Codegen<'a> {
         pe[s2 + 12..s2 + 16].copy_from_slice(&(rdata_rva as u32).to_le_bytes());
         pe[s2 + 16..s2 + 20].copy_from_slice(&(rdata_rsize as u32).to_le_bytes());
         pe[s2 + 20..s2 + 24].copy_from_slice(&(rdata_raw_off as u32).to_le_bytes());
-        pe[s2 + 36..s2 + 40].copy_from_slice(&0xC000_0040u32.to_le_bytes()); // INIT_DATA | READ | WRITE (IAT)
+        pe[s2 + 36..s2 + 40].copy_from_slice(&0x4000_0040u32.to_le_bytes()); // INIT_DATA | READ (lecture seule ; le loader écrit l'IAT temporairement)
 
         // Section Header 3: `.bss` (0x1D8..0x200) — zero bytes on disk!
         let s3 = 0x1D8;

@@ -6,6 +6,41 @@ Toutes les évolutions notables de Kora. Format inspiré de [Keep a Changelog](h
 
 _(Rien pour l'instant.)_
 
+## [0.3.0] — 2026-12-20
+
+Version de durcissement (liste de corrections v0.2.0), traitée point par point.
+
+### Parité VM / natif
+- **Profondeur d'appel plafonnée en natif** : compteur 64 bits dans le `.bss`
+  (`BSS_CALL_DEPTH_OFF`), incrémenté au prologue et décrémenté à l'épilogue (y compris le
+  fast-path de récursion pure). Au-delà de 10 000 appels actifs, le natif panique comme la
+  VM : `Kora panic: debordement de pile (recursion trop profonde)`, code de sortie **101**
+  (auparavant : segfault rc 139). README, SECURITY.md, ROADMAP.md et docs/08 alignés.
+- **Littéral `i64::MIN`** : `-9223372036854775808` est accepté (le signe unaire est replié
+  dans le littéral quand la magnitude vaut `9223372036854775808`) ; `1 - 9223372036854775808`
+  reste rejeté (`Entier invalide`).
+- **`fn_addr(main)`** : erreur ciblée `E0307` avec suggestion `fn_addr("main")` au lieu de
+  `Variable inconnue`.
+
+### Backend PE32+ (Windows)
+- **`.rdata` en lecture seule** (`INIT_DATA | READ`, 0x4000_0040) au lieu de READ|WRITE.
+- **`DllCharacteristics = NX_COMPAT`** (0x0100) ; `DYNAMICBASE` reste absent par choix
+  assumé (ImageBase fixe, aucune relocation).
+- **Console UTF-8** : `SetConsoleOutputCP(65001)` appelé au point d'entrée (17e import
+  kernel32 ; shim no-op côté ELF) pour éviter le mojibake des chaînes non-ASCII.
+- **Release** : publication de `kora.exe.sha256` en plus de l'archive et de son `.sha256`.
+
+### Documentation et CI
+- `docs/07-WIN32-FFI.md` : les exemples `wnd_proc` déclarent `!io !ffi` et un encadré
+  rappelle que `win`/`mem_*`/`fn_addr`/`ptr_str` exigent `!ffi` (`E0315`).
+- `README.md` : le tableau Grand Slam marque d'un astérisque `fib(38)`, `sum_50M` et
+  `collatz_200k` (passes dédiées, renvoi vers BENCHMARKS.md).
+- `ci.yml` : vérifié, `branches: [main]` (aucune modification nécessaire).
+- Reste reporté (documenté dans ROADMAP.md) : horloge `QueryPerformanceCounter`, découpage
+  ELF en segments RX/RW, tests unitaires Rust, harnais multi-plateforme, passes dédiées
+  signalées par `kora cost`, fonctionnalités de langage (génériques, enums, match, modules,
+  closures), LSP, DWARF, JIT/VM rapide, FFI C portable.
+
 ## [0.2.0] — 2026-12-20
 
 Version de consolidation : nombreux correctifs de sécurité et de parité VM / natif, vérificateur

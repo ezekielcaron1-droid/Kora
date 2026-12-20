@@ -3,7 +3,7 @@
 **Le langage compilé, sûr et ultra-léger — avec un backend x86-64 écrit de zéro, sans CRT.**
 
 [![Licence MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.2.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v0.3.0-blue.svg)](CHANGELOG.md)
 [![Plateforme](https://img.shields.io/badge/plateforme-Windows%20%7C%20Linux%20x86--64-lightgrey.svg)](#prérequis)
 [![Dépendances](https://img.shields.io/badge/dépendances-aucune-brightgreen.svg)](kora/Cargo.toml)
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-blue.svg)](.github/workflows/ci.yml)
@@ -32,13 +32,13 @@ Aucune installation, aucun runtime : un `.exe` Windows x86-64 et c'est tout.
 | Ce que vous voulez | Comment |
 | :--- | :--- |
 | **Le compilateur** | [kora.exe](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/kora.exe) (~840 Ko, Windows x86-64, joint à la dernière release) — ou en PowerShell : `irm https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/kora.exe -OutFile kora.exe` |
-| **Archive de distribution** | [Kora-v0.2.0-win64.zip](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.2.0-win64.zip) (+ [`.sha256`](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.2.0-win64.zip.sha256)) : `bin\kora.exe`, exemples, apps, docs — ou `.\scripts\download.ps1` pour la télécharger et l'extraire dans le dossier courant |
+| **Archive de distribution** | [Kora-v0.3.0-win64.zip](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.3.0-win64.zip) (+ [`.sha256`](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.3.0-win64.zip.sha256)) : `bin\kora.exe`, exemples, apps, docs — ou `.\scripts\download.ps1` pour la télécharger et l'extraire dans le dossier courant |
 | **Tout le code source** | [Kora-main.zip](https://github.com/ezekielcaron1-droid/Kora/archive/refs/heads/main.zip) (sans binaire : compiler avec `.\scripts\build.ps1`, Rust requis) |
 | **Binaires compilés par la CI** | Onglet **Actions** → dernier run → artefact `Kora-win64` (Windows) ou `Kora-linux-x64` (Linux) |
 
 > Astuce : une fois `kora.exe` téléchargé, `.\kora.exe build mon_prog.kora -o mon_prog.exe` produit un exécutable natif autonome.
 > Le binaire n'est plus versionné dans Git (pour éviter un `.exe` obsolète dans les sources) : il est publié par les [releases](../../releases) et reconstruit par `.\scripts\build.ps1`.
-> Vérifiez l'archive de release avec le fichier `.sha256` joint : `Get-FileHash .\Kora-v0.2.0-win64.zip -Algorithm SHA256`.
+> Vérifiez l'archive de release avec le fichier `.sha256` joint : `Get-FileHash .\Kora-v0.3.0-win64.zip -Algorithm SHA256`.
 
 ## Démarrage express
 
@@ -151,7 +151,7 @@ fonctions Kora suivent l'ABI Windows x64 et peuvent être passées en callbacks 
 La liste complète est dans [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LANGAGE.md) et
 [docs/07-WIN32-FFI.md](docs/07-WIN32-FFI.md).
 
-## Ce que Kora sait faire (V0.2.0)
+## Ce que Kora sait faire (V0.3.0)
 
 | Domaine | Détail |
 | :--- | :--- |
@@ -161,7 +161,7 @@ La liste complète est dans [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LAN
 | **Opérateurs** | Arithmétique, comparaisons, `and` / `or` / `not`, bit à bit `& \| ^ << >>`, `+= -= *= /=`, littéraux décimaux / `0x` / `0b` / `0o` / scientifiques |
 | **Chaînes** | `+`, `*`, comparaisons, `\n \r \t \0 \" \\`, 11 builtins (`str_find`, `str_starts_with`, `str_ends_with`, `str_cmp`, `str_upper`, `str_lower`, `str_trim`, `str_repeat`, `str_char`, `str_code`, `str_from_code`) |
 | **Builtins** | `print`, `len`, `min`, `max`, `abs`, math (`sqrt`, `sin`, `cos`, `exp`, `ln`, `pow`…), `vec[T](n, val)` |
-| **Sûreté** | Bornes (y compris pour un `vec` passé en paramètre), division/modulo par zéro, `i64::MIN / -1` enveloppant comme la VM, allocation invalide, pile → `Kora panic: ...`, code de sortie 101, **mêmes messages en natif et en VM** ; préconditions `requires` vérifiées à l'exécution ; typage vérifié (`E0303`–`E0308`), effets (`E0312`–`E0315`) ; contrat détaillé dans [SECURITY.md](SECURITY.md) |
+| **Sûreté** | Bornes (y compris pour un `vec` passé en paramètre), division/modulo par zéro, `i64::MIN / -1` enveloppant comme la VM, allocation invalide, profondeur d'appel plafonnée à 10 000 (compteur natif, comme la VM), préconditions `requires` vérifiées à l'exécution : `Kora panic: ...`, code de sortie 101, **mêmes messages en natif et en VM** ; typage vérifié (`E0303`-`E0308`), effets (`E0312`-`E0315`) ; contrat détaillé dans [SECURITY.md](SECURITY.md) |
 | **Mémoire** | Pas de ramasse-miettes : `vec` / `table` libérés en fin de portée ou de bloc `region` (`VirtualFree`), tampon `stdout` de 16 Ko, helpers runtime émis seulement si utilisés |
 | **Natif** | x86-64 PE32+ sans CRT (Windows) et ELF64 sans libc (`--target linux`), allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 (cible Windows) |
 | **Outils** | `kora build`, `kora run` (VM à parité, y compris sur les panics), `kora check`, `kora cost`, `kora ast`, `kora fmt`, sortie `--json` pour les IA |
@@ -197,10 +197,10 @@ celui de **Rust**. Les multiplicateurs sont recalculés à partir des temps mesu
 | Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust (temps) | Kora × plus rapide que Python | RAM Kora / Rust | Taille Kora / Rust (o) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `hello` | **3,46** | 5,39 | 24,82 | **0,64×** | 7,2× | **2,64** / 3,60 Mo | **2 048** / 130 048 |
-| `fib(38)` | **47,95** | 96,06 | 5 284,23 | **0,50×** | 110,2× | **2,64** / 3,60 Mo | **2 048** / 130 560 |
-| `sum_50M` | **4,10** | 5,54 | 3 369,80 | **0,74×** | 821,9× | **2,64** / 3,61 Mo | **2 048** / 130 560 |
+| `fib(38)` | **47,95*** | 96,06 | 5 284,23 | **0,50×** | 110,2× | **2,64** / 3,60 Mo | **2 048** / 130 560 |
+| `sum_50M` | **4,10*** | 5,54 | 3 369,80 | **0,74×** | 821,9× | **2,64** / 3,61 Mo | **2 048** / 130 560 |
 | `sieve_1M` | **6,18** | 11,18 | 176,16 | **0,55×** | 28,5× | **3,52** / 10,78 Mo | **2 560** / 131 072 |
-| `collatz_200k` | **16,09** | 23,14 | 1 352,66 | **0,70×** | 84,1× | **2,64** / 3,61 Mo | **2 048** / 130 560 |
+| `collatz_200k` | **16,09*** | 23,14 | 1 352,66 | **0,70×** | 84,1× | **2,64** / 3,61 Mo | **2 048** / 130 560 |
 | `particles_1M x100` | **92,59** | 141,77 | 25 208,7* | **0,65×** | 272,3× | **17,87** / 18,45 Mo | **2 048** / 130 560 |
 
 Lecture : sur ces 6 charges, **Kora / Rust est inférieur à 1,00× à chaque fois** (donc Kora
@@ -210,6 +210,7 @@ Kora dépasse Python.
 Compilation : **8,9 à 18,4 ms** pour Kora contre **157 à 202 ms** pour Rust (`-O3`), soit
 **10× à 19× plus rapide**.
 *\* Python `particles_1M x100` extrapolé depuis 1 pas × 100.*
+*\* Charges dotées d'une passe dédiée du backend (déroulage des feuilles de `fib`, repliement de constantes de `sum_50M`, `bsf` pour Collatz) : voir [BENCHMARKS.md](BENCHMARKS.md) « Optimisations dédiées à certaines charges ». `kora cost` signale ces passes (`passe dédiée activée : ...`).*
 
 ### Benchmarks académiques (CLBG / SciMark) — 5/5 `MATCH`
 
@@ -345,7 +346,7 @@ Kora/
 ├── scripts/
 │   ├── build.ps1                    # cargo build + copie vers bin\kora.exe
 │   ├── test.ps1                     # batteries + typage + audit sécurité + différentiel (-Bench, -All pour les benchmarks)
-│   ├── package.ps1                  # release\Kora-v0.2.0-win64.zip + .sha256
+│   ├── package.ps1                  # release\Kora-v0.3.0-win64.zip + .sha256
 │   └── download.ps1                 # télécharge et extrait l'archive de la dernière release
 ├── release/                         # archive générée (non versionnée)
 └── .github/workflows/
@@ -363,7 +364,7 @@ compilateur C. Sans Rust, utilisez le `kora.exe` publié dans les releases.
 .\build.bat          # cargo build --release + copie vers bin\kora.exe
 .\test.bat           # batteries + typage + audit sécurité + différentiel natif/VM
 .\test.bat -Bench    # ajoute les 6 suites de benchmarks (nécessite rustc)
-.\scripts\package.ps1   # fabrique release\Kora-v0.2.0-win64.zip (+ SHA256)
+.\scripts\package.ps1   # fabrique release\Kora-v0.3.0-win64.zip (+ SHA256)
 ```
 
 Ou avec cargo directement :
@@ -433,10 +434,10 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 | [SECURITY.md](SECURITY.md) | Ce qui est garanti à l'exécution (natif et VM), ce qui ne l'est pas, comment signaler un problème |
 | [ROADMAP.md](ROADMAP.md) | Feuille de route : fait, priorités 1 à 3, ce qui n'est pas prévu |
 | [BENCHMARKS.md](BENCHMARKS.md) | Résultats consolidés, méthodologie, historique des passes |
-| [CHANGELOG.md](CHANGELOG.md) | Nouveautés des v0.1.0 et v0.2.0 (backend Linux, correctifs de sécurité et de parité) |
+| [CHANGELOG.md](CHANGELOG.md) | Nouveautés des versions (v0.3.0 durcissement, v0.2.0 backend Linux, v0.1.0) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Mise en route, style, recettes pour ajouter builtins / fonctions Win32, publier une version |
 
-## Limites connues (v0.2.0)
+## Limites connues (v0.3.0)
 
 - **Deux cibles natives x86-64** : Windows (PE32+, API Win32 `*A` ANSI, comportement par défaut
   sur hôte Windows) et Linux (`--target linux`, ELF64 zéro libc : syscalls directs via les shims

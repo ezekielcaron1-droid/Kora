@@ -1052,6 +1052,24 @@ impl<'a> FnCtx<'a> {
                 }
             }
             Expr::Call { name, args, span } => {
+                // `fn_addr(main)` : erreur ciblée au lieu d'un `Variable inconnue main` déroutant.
+                if name == "fn_addr" && args.len() == 1 {
+                    if let Expr::Var(v, _) = &args[0] {
+                        self.diagnostics.push(Diagnostic {
+                            code: "E0307",
+                            severity: "error",
+                            span: *span,
+                            message: format!(
+                                "`fn_addr` attend le nom de la fonction entre guillemets : `fn_addr(\"{}\")`, pas le nom nu `{}`",
+                                v, v
+                            ),
+                            hint: Some(format!("Écrivez `fn_addr(\"{}\")`.", v)),
+                            patch_line: None,
+                            patch_with: None,
+                        });
+                        return Type::I64;
+                    }
+                }
                 let mut arg_tys = Vec::with_capacity(args.len());
                 for a in args {
                     arg_tys.push(self.check_expr(a, env));

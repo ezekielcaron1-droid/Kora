@@ -66,13 +66,17 @@ sauvegardés, pile alignée sur 16 octets). Une fonction Kora est donc directeme
 par Windows :
 
 ```kora
-fn wnd_proc(hwnd: i64, msg: i64, wparam: i64, lparam: i64) -> i64 !io
+fn wnd_proc(hwnd: i64, msg: i64, wparam: i64, lparam: i64) -> i64 !io !ffi
     ...
     return win("DefWindowProcA", hwnd, msg, wparam, lparam)
 
-# plus loin
+# plus loin (dans une fonction déclarant elle aussi !ffi)
 mem_store64(cls, 8, fn_addr("wnd_proc"))   # WNDCLASSEXA.lpfnWndProc
 ```
+
+> Toute fonction qui appelle `win(...)`, `mem_store*`, `fn_addr(...)` ou `ptr_str(...)` doit
+> déclarer `!ffi` (en plus de `!io` si elle fait des E/S) : `kora check`, `kora run` et
+> `kora build` rejettent sinon l'appel avec `E0315`.
 
 > Une fonction utilisée comme callback ne peut pas être inlinée par le compilateur : c'est
 > sans risque, `fn_addr` force son émission et son adresse réelle est utilisée.
@@ -103,7 +107,7 @@ plusieurs DLL. Les fonctions disponibles sont déclarées dans `kora/src/x64_pe.
 
 | DLL | Slot de base | Fonctions |
 | :--- | :--- | :--- |
-| `kernel32.dll` | `0` | `ExitProcess`, `GetStdHandle`, `WriteFile`, `VirtualAlloc`, `VirtualFree`, `GetTickCount64`, `Sleep`, `GetCommandLineA`, `CreateFileA`, `ReadFile`, `GetFileSize`, `CloseHandle`, `GetFileAttributesA`, `GetEnvironmentVariableA`, `DeleteFileA`, `GetModuleHandleA` |
+| `kernel32.dll` | `0` | `ExitProcess`, `GetStdHandle`, `WriteFile`, `VirtualAlloc`, `VirtualFree`, `GetTickCount64`, `Sleep`, `GetCommandLineA`, `CreateFileA`, `ReadFile`, `GetFileSize`, `CloseHandle`, `GetFileAttributesA`, `GetEnvironmentVariableA`, `DeleteFileA`, `GetModuleHandleA`, `SetConsoleOutputCP` |
 | `user32.dll` | `USER32_SLOT0` | `RegisterClassExA`, `CreateWindowExA`, `ShowWindow`, `UpdateWindow`, `GetMessageA`, `TranslateMessage`, `DispatchMessageA`, `DefWindowProcA`, `SendMessageA`, `GetWindowTextLengthA`, `GetWindowTextA`, `SetWindowTextA`, `CreateMenu`, `CreatePopupMenu`, `AppendMenuA`, `SetMenu`, `PostQuitMessage`, `LoadCursorA`, `MessageBoxA`, `SetFocus`, `MoveWindow`, `GetClientRect`, `GetWindowLongPtrA`, `SetWindowLongPtrA`, `DestroyWindow`, `GetSystemMetrics`, `EnableWindow` |
 | `gdi32.dll` | `GDI32_SLOT0` | `GetStockObject` |
 | `comdlg32.dll` | `COMDLG32_SLOT0` | `GetOpenFileNameA`, `GetSaveFileNameA` |

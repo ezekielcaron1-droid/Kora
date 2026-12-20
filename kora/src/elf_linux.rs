@@ -525,6 +525,14 @@ pub fn append_shims(code: &mut Vec<u8>) -> LinuxShims {
         a.finish();
     }
 
+    // ---- slot 16 : SetConsoleOutputCP -> no-op (la sortie Linux est déjà en UTF-8)
+    slot_offsets.push(code.len());
+    {
+        let mut a = Asm::new(code);
+        a.raw(&[0x31, 0xC0, 0xC3]); // xor eax, eax; ret
+        a.finish();
+    }
+
     // ---- stub de repli pour les slots GUI (user32/gdi32/comdlg32) : retourne 0.
     let fallback_offset = code.len();
     code.extend_from_slice(&[0x31, 0xC0, 0xC3]);

@@ -260,7 +260,7 @@ et sur `kora run` (vérifié par `tests/security_audit.py`) :
 | Division ou modulo par zéro | `Kora panic: division par zero`, sortie **101** |
 | Allocation invalide (`vec`/`table` de taille ≤ 0 ou > 268 435 456) | `Kora panic: allocation invalide`, sortie **101** |
 | Précondition `requires` fausse à l'entrée d'une fonction | `Kora panic: precondition non respectee (requires)`, sortie **101** |
-| Récursion VM au-delà de 10 000 appels | `Kora panic: debordement de pile (recursion trop profonde)`, sortie **101** |
+| Récursion au-delà de 10 000 appels actifs | `Kora panic: debordement de pile (recursion trop profonde)`, sortie **101** - en VM **et** en natif (compteur de profondeur dans le `.bss`) |
 | `i64::MIN / -1` | résultat enveloppant `i64::MIN` (pas de panic) ; `i64::MIN % -1` = `0` |
 
 Un `vec` porte sa longueur dans un en-tête de 8 octets placé avant les données

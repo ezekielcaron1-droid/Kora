@@ -1,7 +1,7 @@
 # Sécurité de Kora
 
 Ce document décrit **ce que Kora garantit** (et ce qu'il ne garantit pas) pour un programme
-`.kora` compilé en natif (`kora build`) ou exécuté par la VM (`kora run`), version **0.2.x**,
+`.kora` compilé en natif (`kora build`) ou exécuté par la VM (`kora run`), version **0.3.x**,
 Windows x86-64.
 
 ## Signaler une vulnérabilité
@@ -27,7 +27,7 @@ backends, avec vidage du tampon de sortie et code de sortie **101** :
 | Modulo par zéro (`x % 0`) | `Kora panic: division par zero` | S6 |
 | `vec[T](n, ...)` / `table[T](n)` avec `n <= 0` ou `n > 268 435 456` | `Kora panic: allocation invalide` | S7, S8 |
 | Précondition `requires` fausse à l'entrée d'une fonction | `Kora panic: precondition non respectee (requires)` | S12 (les fast paths et l'inlining sont désactivés pour ces fonctions) |
-| Récursion VM trop profonde (plus de 10 000 appels) | `Kora panic: debordement de pile (recursion trop profonde)` | R1 (la VM s'exécute sur un thread à pile de 64 Mo) |
+| Récursion trop profonde (plus de 10 000 appels actifs) | `Kora panic: debordement de pile (recursion trop profonde)`, sortie **101** - **VM et natif** (compteur de profondeur dans le `.bss`, vérifié au prologue) | R1, `test_differential.py` (`rec(20000)`) ; la VM s'exécute sur un thread à pile de 64 Mo |
 | `i64::MIN / -1` | résultat **enveloppant** `i64::MIN` (comme la VM, pas de panic) | P1 (`security_audit.py`) ; `i64::MIN % -1` vaut `0` |
 
 Le **vérificateur de types** (`kora check`, aussi exécuté par `kora build` et `kora run`)

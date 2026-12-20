@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-$version = "0.2.0"
+$version = "0.3.0"
 if (Test-Path "$root\kora\Cargo.toml") {
     $m = Select-String -Path "$root\kora\Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
     if ($m) { $version = $m.Matches[0].Groups[1].Value }

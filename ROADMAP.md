@@ -4,7 +4,21 @@ Synthèse des retours externes (quatre relectures du dépôt en décembre 2026) 
 réel du code, vérifié par la suite de tests. La référence du langage à jour reste
 [`docs/08-REFERENCE-LANGAGE.md`](docs/08-REFERENCE-LANGAGE.md).
 
-## Déjà fait (v0.1.0 → v0.2.0)
+## Déjà fait (v0.1.0 → v0.3.0)
+
+- **v0.3.0 (durcissement, liste de corrections v0.2.0)** : compteur de profondeur d'appel
+  natif (panic rc 101 à 10 000 appels, parité VM) ; littéral `-9223372036854775808`
+  (`i64::MIN`) ; `fn_addr(main)` → erreur ciblée `E0307` ; PE `.rdata` en lecture seule ;
+  `DllCharacteristics = NX_COMPAT` ; `SetConsoleOutputCP(65001)` au démarrage Windows (shim
+  no-op ELF) ; `kora.exe.sha256` publié dans la release ; docs/07 en `!io !ffi` ; README
+  Grand Slam avec astérisques « passes dédiées ».
+- **Restant à faire (relevé dans les listes v0.3.0)** : horloge `QueryPerformanceCounter`
+  (résolution ~15,6 ms de `GetTickCount64`), découpage ELF en deux segments `PT_LOAD`
+  RX (texte + rodata) / RW (bss), tests unitaires Rust (`cargo test`), harnais de tests
+  multi-plateforme (binaires `kora.exe` en dur), passes dédiées signalées par `kora cost`,
+  test des callbacks Win32 sur un vrai Windows, fuzzing étendu, `kora test`/`kora doc`/LSP,
+  fonctionnalités de langage (génériques, enums + `match`, `Option`/`Result`, modules,
+  closures, slices), FFI C portable, DWARF, JIT / VM rapide, binaires ARM64/Wasm.
 
 - **Parité VM / natif sur les erreurs d'exécution** : index hors bornes (lecture et
   écriture), division et modulo par zéro, allocation invalide → même message
@@ -12,7 +26,12 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   (`tests/security_audit.py`, S1–S8).
 - **Pile de la VM** : exécution sur un thread à pile de 64 Mo et profondeur d'appel limitée
   à 10 000 → `Kora panic: debordement de pile (recursion trop profonde)` au lieu d'un crash
-  (R1–R2).
+  (R1-R2).
+- **Pile du natif (v0.3.0)** : compteur de profondeur dans le `.bss` (`BSS_CALL_DEPTH_OFF`),
+  incrémenté au prologue et décrémenté à l'épilogue (y compris fast-path récursif) ; au-delà
+  de 10 000 appels actifs, même panic `Kora panic: debordement de pile (recursion trop
+  profonde)` et code de sortie 101 que la VM, au lieu d'un segfault (rc 139) par débordement
+  de la pile native. Validé par `tests/test_differential.py` (`rec(5000)` et `rec(20000)`).
 - **Vérificateur de types appliqué** : annotations (`E0303`), affectations, éléments de
   `vec`, arguments (`E0307`), retours (`E0306`), opérateurs sur `str` (`E0304`), indices et
   tailles non entiers (`E0305`), tables non mutables (`E0201`), `requires` non booléen

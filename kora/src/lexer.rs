@@ -85,6 +85,29 @@ pub struct LexError {
     pub span: Span,
 }
 
+/// Vrai si le `Minus` en dernière position des jetons est un signe unaire (début
+/// d'expression) et non une soustraction binaire : le jeton précédent ne termine pas
+/// une expression (littéral, identifiant, `)` ou `]`).
+fn is_unary_minus_context(tokens: &[Token]) -> bool {
+    let Some(minus_idx) = tokens.iter().rposition(|t| t.kind == TokenKind::Minus) else {
+        return false;
+    };
+    if minus_idx == 0 {
+        return true;
+    }
+    !matches!(
+        tokens[minus_idx - 1].kind,
+        TokenKind::Int(_)
+            | TokenKind::Float(_)
+            | TokenKind::Str(_)
+            | TokenKind::Ident(_)
+            | TokenKind::RParen
+            | TokenKind::RBracket
+            | TokenKind::True
+            | TokenKind::False
+    )
+}
+
 pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
     let mut tokens = Vec::new();
     let mut indent_stack: Vec<usize> = vec![0];
@@ -530,14 +553,33 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
                             span,
                         });
                     } else {
-                        let val = raw.parse::<i64>().map_err(|_| LexError {
-                            message: format!("Entier invalide: {}", raw),
-                            span,
-                        })?;
-                        tokens.push(Token {
-                            kind: TokenKind::Int(val),
-                            span,
-                        });
+                        match raw.parse::<i64>() {
+                            Ok(val) => {
+                                tokens.push(Token {
+                                    kind: TokenKind::Int(val),
+                                    span,
+                                });
+                            }
+                            // `-9223372036854775808` = i64::MIN : la magnitude dépasse i64::MAX,
+                            // on replie donc le signe moins unaire dans le littéral.
+                            Err(_)
+                                if raw == "9223372036854775808"
+                                    && matches!(tokens.last(), Some(t) if t.kind == TokenKind::Minus)
+                                    && is_unary_minus_context(&tokens) =>
+                            {
+                                let minus = tokens.pop().unwrap();
+                                tokens.push(Token {
+                                    kind: TokenKind::Int(i64::MIN),
+                                    span: Span::new(line_num, minus.span.col, end + 1),
+                                });
+                            }
+                            Err(_) => {
+                                return Err(LexError {
+                                    message: format!("Entier invalide: {}", raw),
+                                    span,
+                                });
+                            }
+                        }
                     }
                 }
                 c if c.is_ascii_alphabetic() || c == '_' => {
