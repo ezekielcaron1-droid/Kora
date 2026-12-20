@@ -259,6 +259,48 @@ fn main() !io
   `math.secret()` et non `secret()`) ; `enum` dans un `mod` refusé explicitement ; les
   imports entre fichiers restent à plat (`import "chemin.kora"`).
 
+## 5 octies. Closures
+
+```kora
+fn apply(f: fn(i64) -> i64, x: i64) -> i64
+    return f(x)
+
+fn main() !io
+    let double = |x| x * 2
+    print(double(21))              # 42
+    let mut k = 10
+    let addk = |x| x + k
+    k = 100
+    print(addk(5))                 # 15 : k est capturé par valeur à la création
+    print(apply(double, 5))        # 10
+    print(apply(|x| x * x, 7))     # 49
+    let add2 = |a, b| a + b
+    print(add2(2, 3))              # 5
+    let five = || 5                # closure sans paramètre
+    print(five())                  # 5
+    let compose = |x| double(x) + 1
+    print(compose(4))              # 9
+```
+
+- Syntaxe `|x, y| expr` (corps = **une expression**) ; `|| expr` pour zéro paramètre ;
+  les paramètres ne portent pas d'annotation de type.
+- Une closure est une **valeur** : `let f = |x| x * 2`, passage en argument, appel
+  `f(1)`, retour depuis une fonction. Elle capture l'environnement **par valeur** au moment
+  de sa création (modifier `k` ensuite ne change pas `addk`).
+- Type `fn(T1, T2) -> R` (ou `fn(T)` si le retour est `unit`) utilisable dans les
+  annotations, paramètres et retours. Le vérificateur accepte toute closure pour ce type
+  (les types des paramètres ne sont pas contrôlés statiquement) et signale `E0302` si on
+  appelle une variable qui n'est pas une fonction ; une variable inconnue dans le corps est
+  signalée `E0202`.
+- Affichage : `print(double)` donne `<closure>`.
+- Erreurs d'exécution : nombre d'arguments différent → `Kora panic: closure ... attend N
+  argument(s), recu M` (rc 101).
+- `kora fmt` restitue `|x| expr` et `fn(i64) -> i64`.
+- **Backend natif** : refus explicite (`closure |x| ... : non supporté par le backend natif
+  (utilisez kora run)`). Limites : corps limité à une expression (pas de bloc `|x| ...`
+  multi-lignes), pas de récursion de closure, pas de mutation des variables capturées,
+  pas de contrôle statique des types d'arguments.
+
 ## 5 bis. Enums, `match`, `Option` et `Result`
 
 ```kora

@@ -24,6 +24,10 @@ pub enum Type {
     Array(Box<Type>),
     Tuple(Vec<Type>),
     Slice(Box<Type>),
+    Fn {
+        params: Vec<Type>,
+        ret: Box<Type>,
+    },
     Unknown,
 }
 
@@ -40,6 +44,14 @@ impl Type {
             Type::Table(n) => format!("table[{}]", n),
             Type::Array(inner) => format!("vec[{}]", inner.to_kora()),
             Type::Slice(inner) => format!("slice[{}]", inner.to_kora()),
+            Type::Fn { params, ret } => {
+                let ps: Vec<String> = params.iter().map(|t| t.to_kora()).collect();
+                if matches!(ret.as_ref(), Type::Unit) {
+                    format!("fn({})", ps.join(", "))
+                } else {
+                    format!("fn({}) -> {}", ps.join(", "), ret.to_kora())
+                }
+            }
             Type::Tuple(elems) => {
                 let parts: Vec<String> = elems.iter().map(|t| t.to_kora()).collect();
                 if parts.len() == 1 {
@@ -276,6 +288,11 @@ pub enum Expr {
         elems: Vec<Expr>,
         span: Span,
     },
+    Lambda {
+        params: Vec<String>,
+        body: Box<Expr>,
+        span: Span,
+    },
     Slice {
         obj: Box<Expr>,
         start: Box<Expr>,
@@ -326,6 +343,7 @@ impl Expr {
             | Expr::StructLit { span: s, .. }
             | Expr::Tuple { span: s, .. }
             | Expr::Slice { span: s, .. }
+            | Expr::Lambda { span: s, .. }
             | Expr::Index { span: s, .. }
             | Expr::Cast { span: s, .. }
             | Expr::TableNew { span: s, .. }

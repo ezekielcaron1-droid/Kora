@@ -1434,6 +1434,27 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                     None => {
+                        if let Some((vty, _)) = env.get(name) {
+                            match vty {
+                                Type::Unknown | Type::Fn { .. } => {}
+                                other => {
+                                    self.diagnostics.push(Diagnostic {
+                                        code: "E0302",
+                                        severity: "error",
+                                        span: *span,
+                                        message: format!(
+                                            "`{}` n'est pas une fonction (type `{}`)",
+                                            name,
+                                            other.to_kora()
+                                        ),
+                                        hint: Some("Appelez une fonction déclarée ou une variable contenant une closure.".to_string()),
+                                        patch_line: None,
+                                        patch_with: None,
+                                    });
+                                }
+                            }
+                            return Type::Unknown;
+                        }
                         self.diagnostics.push(Diagnostic {
                             code: "E0302",
                             severity: "error",
@@ -1509,6 +1530,14 @@ impl<'a> FnCtx<'a> {
                         Type::Unknown
                     }
                 }
+            }
+            Expr::Lambda { params, body, .. } => {
+                let mut env2 = env.clone();
+                for p in params {
+                    env2.insert(p.clone(), (Type::Unknown, false));
+                }
+                let _ = self.check_expr(body, &env2);
+                Type::Unknown
             }
             Expr::Tuple { elems, .. } => {
                 let mut tys = Vec::new();
@@ -1838,6 +1867,7 @@ fn expr_has_io(expr: &Expr) -> bool {
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, v, _)| expr_has_io(v)),
         Expr::Tuple { elems, .. } => elems.iter().any(expr_has_io),
         Expr::Slice { obj, start, end, .. } => expr_has_io(obj) || expr_has_io(start) || expr_has_io(end),
+        Expr::Lambda { body, .. } => expr_has_io(body),
         Expr::Field { obj, .. } => expr_has_io(obj),
         Expr::Index { obj, index, .. } => expr_has_io(obj) || expr_has_io(index),
         Expr::TableNew { count, .. } => expr_has_io(count),

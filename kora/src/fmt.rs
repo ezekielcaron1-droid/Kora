@@ -341,6 +341,9 @@ fn fmt_expr(expr: &Expr) -> String {
         Expr::Slice { obj, start, end, .. } => {
             format!("{}[{}..{}]", fmt_expr(obj), fmt_expr(start), fmt_expr(end))
         }
+        Expr::Lambda { params, body, .. } => {
+            format!("|{}| {}", params.join(", "), fmt_expr(body))
+        }
         Expr::Field { obj, field, .. } => format!("{}.{}", fmt_expr(obj), field),
         Expr::Index { obj, index, .. } => format!("{}[{}]", fmt_expr(obj), fmt_expr(index)),
         Expr::Cast { expr, ty, .. } => format!("{} as {}", fmt_expr(expr), ty.to_kora()),

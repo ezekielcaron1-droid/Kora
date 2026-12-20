@@ -99,6 +99,11 @@ NATIVE_UNSUPPORTED = [
         'mod math\n    pub type Vec2\n        x: i64\n        y: i64\n\n    pub fn dot(a: math.Vec2, b: math.Vec2) -> i64\n        return a.x * b.x + a.y * b.y\n\nfn main() !io\n    let v = math.Vec2 { x: 1, y: 2 }\n    print(math.dot(v, v))\n',
         "5",
     ),
+    (
+        "native_rejects_closure",
+        'fn apply(f: fn(i64) -> i64, x: i64) -> i64\n    return f(x)\n\nfn main() !io\n    let double = |x| x * 2\n    print(double(21))\n    print(apply(double, 5))\n    print(apply(|x| x * x, 7))\n    let k = 10\n    let addk = |x| x + k\n    print(addk(5))\n    let five = || 5\n    print(five())\n',
+        "42\n10\n49\n15\n5",
+    ),
 ]
 
 # Arguments CLI par fichier du depot (en plus du chemin du programme)

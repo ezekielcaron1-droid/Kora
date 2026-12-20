@@ -52,6 +52,11 @@ pub enum Value {
         type_name: String,
         fields: std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>>,
     },
+    Closure {
+        params: Vec<String>,
+        body: Box<Expr>,
+        captured: Rc<HashMap<String, Value>>,
+    },
     Table(Rc<RefCell<SoaTable>>),
     VecInt(Rc<RefCell<Vec<i64>>>),
     VecFloat(Rc<RefCell<Vec<f64>>>),
@@ -111,6 +116,7 @@ impl Value {
                     format!("{}.{}({})", enum_name, variant, parts.join(", "))
                 }
             }
+            Value::Closure { .. } => "<closure>".to_string(),
             Value::SliceInt { len, .. } => format!("slice[i64](len={})", len),
             Value::SliceFloat { len, .. } => format!("slice[f64](len={})", len),
             Value::Tuple(elems) => {
@@ -1034,8 +1040,28 @@ impl<'a> Vm<'a> {
                 for a in args {
                     eval_args.push(self.eval_expr(a, env)?);
                 }
+                if let Some(Value::Closure { params, body, captured }) = env.get(name).cloned() {
+                    if params.len() != eval_args.len() {
+                        return Err(panic_err(&format!(
+                            "closure `{}` attend {} argument(s), recu {}",
+                            name,
+                            params.len(),
+                            eval_args.len()
+                        )));
+                    }
+                    let mut cenv: HashMap<String, Value> = (*captured).clone();
+                    for (p, v) in params.iter().zip(eval_args.into_iter()) {
+                        cenv.insert(p.clone(), v);
+                    }
+                    return self.eval_expr(&body, &mut cenv);
+                }
                 self.call_fn(name, eval_args)
             }
+            Expr::Lambda { params, body, .. } => Ok(Value::Closure {
+                params: params.clone(),
+                body: body.clone(),
+                captured: Rc::new(env.clone()),
+            }),
             Expr::EnumCtor { enum_name, variant, args, .. } => {
                 let mut fields = Vec::with_capacity(args.len());
                 for a in args {

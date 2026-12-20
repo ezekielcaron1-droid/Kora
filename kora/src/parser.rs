@@ -311,6 +311,27 @@ impl Parser {
                 self.expect(&TokenKind::RBracket, "`]`")?;
                 Ok(Type::Slice(Box::new(inner)))
             }
+            TokenKind::Fn => {
+                self.advance();
+                self.expect(&TokenKind::LParen, "`(`")?;
+                let mut params = Vec::new();
+                while !matches!(self.peek_kind(), TokenKind::RParen | TokenKind::Eof) {
+                    params.push(self.parse_type()?);
+                    if matches!(self.peek_kind(), TokenKind::Comma) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&TokenKind::RParen, "`)`")?;
+                let ret = if matches!(self.peek_kind(), TokenKind::Arrow) {
+                    self.advance();
+                    Box::new(self.parse_type()?)
+                } else {
+                    Box::new(Type::Unit)
+                };
+                Ok(Type::Fn { params, ret })
+            }
             TokenKind::Ident(name) => {
                 self.advance();
                 if matches!(self.peek_kind(), TokenKind::Dot) {
@@ -1126,6 +1147,26 @@ impl Parser {
             TokenKind::Str(s) => {
                 let tok = self.advance();
                 Ok(Expr::Str(s, tok.span))
+            }
+            TokenKind::Pipe => {
+                let tok = self.advance();
+                let mut params = Vec::new();
+                while !matches!(self.peek_kind(), TokenKind::Pipe | TokenKind::Eof) {
+                    let (p, _) = self.expect_ident("nom de paramètre de closure")?;
+                    params.push(p);
+                    if matches!(self.peek_kind(), TokenKind::Comma) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&TokenKind::Pipe, "`|`")?;
+                let body = self.parse_expr()?;
+                Ok(Expr::Lambda {
+                    params,
+                    body: Box::new(body),
+                    span: tok.span,
+                })
             }
             TokenKind::LParen => {
                 let tok = self.advance();

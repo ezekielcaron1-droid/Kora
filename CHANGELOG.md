@@ -120,6 +120,20 @@ dans ROADMAP.md.
 - Limites : pas de résolution relative entre éléments d'un même module (`math.secret()`),
   `enum` dans un `mod` refusé explicitement, imports entre fichiers toujours à plat.
 
+### Closures (VM ; rejet natif explicite)
+- Syntaxe `|x, y| expr` (corps = une expression), `|| expr` sans paramètre, valeurs de
+  première classe : `let f = |x| x * 2`, passage en argument, appel `f(1)`, retour.
+- Capture de l'environnement **par valeur** à la création (`Value::Closure { params, body,
+  captured }`), affichage `<closure>`.
+- Type `fn(T1, T2) -> R` dans les annotations, paramètres et retours.
+- Vérificateur : `E0302` si l'on appelle une variable qui n'est pas une fonction ; `E0202`
+  pour une variable inconnue dans le corps ; les types d'arguments des closures ne sont pas
+  contrôlés statiquement.
+- Erreur d'exécution (panic rc 101) si le nombre d'arguments diffère.
+- `kora fmt` restitue `|x| expr` et `fn(i64) -> i64`.
+- Backend natif : refus explicite (`backend natif`) ; cas différentiel
+  `native_rejects_closure`.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.
