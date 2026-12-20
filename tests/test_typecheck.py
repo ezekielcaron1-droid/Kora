@@ -42,6 +42,10 @@ NEGATIVE = [
     ("element_incompatible", 'fn main() !io\n    let mut a = vec[i64](3, 1)\n    a[0] = "x"\n    print(a[0])\n', "E0303"),
     ("retrecissement_f64_vers_i64", "fn main() !io\n    let x: i64 = 1.5\n    print(x)\n", "E0303"),
     ("argument_f64_pour_i64", "fn f(x: i64) -> i64\n    return x\nfn main() !io\n    print(f(2.5))\n", "E0307"),
+    ("ffi_sans_effet", "fn main() !io\n    let p = mem_alloc(16)\n    print(p)\n", "E0315"),
+    ("ffi_win_sans_effet", 'fn main() !io\n    print(win("GetTickCount"))\n', "E0315"),
+    ("requires_non_bool", "fn f(n: i64) -> i64\n    requires n\n    return n\nfn main() !io\n    print(f(1))\n", "E0308"),
+    ("requires_str", 'fn f(s: str) -> i64\n    requires s\n    return 1\nfn main() !io\n    print(f("a"))\n', "E0308"),
 ]
 
 # (nom, code, sortie attendue)
@@ -56,6 +60,7 @@ POSITIVE = [
     ("assignation_i64_dans_f64", "fn main() !io\n    let mut x: f64 = 0\n    x = 2\n    print(x)\n", ["2.000000"]),
     ("cast_explicite_f64_vers_i64", "fn main() !io\n    let x = 2.9 as i64\n    print(x)\n", ["2"]),
     ("arg_entier_a_param_float_en_expression", "fn f(x: f64) -> f64\n    return x\nfn main() !io\n    let mut a = vec[f64](2, 0)\n    a[1] = 5\n    print(f(a[1]) + f(1))\n", ["6.000000"]),
+    ("requires_bool_valide", "fn f(n: i64) -> i64\n    requires n > 0\n    return n * 2\nfn main() !io\n    print(f(4))\n", ["8"]),
 ]
 
 

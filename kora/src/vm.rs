@@ -105,10 +105,17 @@ pub struct Vm<'a> {
     functions: HashMap<String, &'a FnDef>,
     start_time: Instant,
     depth: usize,
+    /// Arguments de ligne de commande, index 0 = nom du programme (comme `arg_count`/`arg_str` natifs).
+    cli_args: Vec<String>,
 }
 
 impl<'a> Vm<'a> {
+    #[allow(dead_code)]
     pub fn new(program: &'a Program) -> Self {
+        Self::with_cli_args(program, Vec::new())
+    }
+
+    pub fn with_cli_args(program: &'a Program, cli_args: Vec<String>) -> Self {
         let mut structs = HashMap::new();
         for s in &program.structs {
             structs.insert(s.name.clone(), s);
@@ -117,11 +124,17 @@ impl<'a> Vm<'a> {
         for f in &program.functions {
             functions.insert(f.name.clone(), f);
         }
+        let cli_args = if cli_args.is_empty() {
+            vec!["kora".to_string()]
+        } else {
+            cli_args
+        };
         Self {
             structs,
             functions,
             start_time: Instant::now(),
             depth: 0,
+            cli_args,
         }
     }
 
@@ -159,6 +172,31 @@ impl<'a> Vm<'a> {
                     Some(Value::Str(s)) => Value::Int(s.len() as i64),
                     _ => Value::Int(0),
                 });
+            }
+            // --- Arguments CLI (parité avec `arg_count` / `arg_int` / `arg_str` natifs) ---
+            "arg_count" => {
+                return Ok(Value::Int(self.cli_args.len() as i64));
+            }
+            "arg_str" => {
+                let idx = args.first().map(|v| v.as_i64()).unwrap_or(-1);
+                let s = if idx >= 0 {
+                    self.cli_args.get(idx as usize).cloned().unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                return Ok(Value::Str(s));
+            }
+            "arg_int" => {
+                let idx = args.first().map(|v| v.as_i64()).unwrap_or(-1);
+                let n = if idx >= 0 {
+                    self.cli_args
+                        .get(idx as usize)
+                        .and_then(|s| s.trim().parse::<i64>().ok())
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                return Ok(Value::Int(n));
             }
             "abs_f64" => {
                 return Ok(Value::Float(str_arg_f64(&args, 0).abs()));
@@ -329,6 +367,13 @@ impl<'a> Vm<'a> {
         let mut env = HashMap::new();
         for (p, v) in func.params.iter().zip(args.into_iter()) {
             env.insert(p.name.clone(), coerce_to(&p.ty, v));
+        }
+        // Préconditions `requires` : vérifiées à chaque appel, avant le corps.
+        for req in &func.requires {
+            let v = self.eval_expr(req, &env)?;
+            if !v.as_bool() {
+                return Err(panic_err("precondition non respectee (requires)"));
+            }
         }
 
         match self.exec_block(&func.body, &mut env)? {

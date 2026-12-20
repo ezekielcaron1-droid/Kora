@@ -15,8 +15,9 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   (R1–R2).
 - **Vérificateur de types appliqué** : annotations (`E0303`), affectations, éléments de
   `vec`, arguments (`E0307`), retours (`E0306`), opérateurs sur `str` (`E0304`), indices et
-  tailles non entiers (`E0305`), tables non mutables (`E0201`) ; 21 cas négatifs et 10 cas
-  positifs dans `tests/test_typecheck.py`.
+  tailles non entiers (`E0305`), tables non mutables (`E0201`), `requires` non booléen
+  (`E0308`), FFI sans `!ffi` (`E0315`) ; 25 cas négatifs et 11 cas positifs dans
+  `tests/test_typecheck.py`.
 - **Conversion implicite `i64 → f64`** cohérente partout (variable annotée, affectation,
   argument, retour, fonction inlinée) sur les deux backends ; `f64 → i64` exige `as i64`.
 - **Garde `n <= 1`** dans la passe Collatz du backend (le `bsf` sur 0 est indéfini).
@@ -25,25 +26,44 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   `BENCHMARKS.md` ; ratios et totaux recalculés à partir des temps mesurés.
 - **Fuzzing du compilateur** : 7 entrées malformées testées à chaque CI (F1–F7).
 - **Sécurité documentée** : `SECURITY.md` (garanti / non garanti) et ce document.
+- **`i64::MIN / -1`** : natif aligné sur la VM — division enveloppante (`i64::MIN`),
+  `i64::MIN % -1` = `0`, pour `/`, `%` et `/=`, `%=` (helper `emit_div_mod_checked`) ; couvert
+  par P1, P2, P3.
+- **Bornes des `vec` en paramètre** : en-tête de longueur de 8 octets avant les données
+  (`[ptr-8] = len`), relu dans le prologue natif ; `.len` / `len(v)` sur un `vec` natif
+  fonctionnent aussi (S10, S11, P6, P7). Les tables SoA restent sans en-tête (alignement SIMD).
+- **`requires` vérifié à l'exécution** (VM et natif, panic `precondition non respectee
+  (requires)`, rc 101 ; fast paths et inlining désactivés pour ces fonctions ; condition
+  non booléenne → `E0308`).
+- **`region` effectif** : les `vec` alloués dans le bloc sont libérés en fin de bloc (sans
+  double libération ; un saut hors du bloc laisse au pire une fuite jusqu'à l'épilogue).
+- **Effet `!ffi` dédié** (`E0315`) pour `win`, `mem_*`, `fn_addr`, `ptr_str`.
+- **Arguments CLI en VM** : `arg_count` / `arg_str` / `arg_int` (parité avec le natif pour
+  `apps/calculateur_capacites_v2.kora`).
+- **Backend natif honnête** : itération sur table hors motif vectorisé particules
+  (`p.x += p.vx * 0.016 ; p.y += p.vy * 0.016`), `for x in vec`, et accès/écriture de champ
+  non résolus → erreur de compilation explicite « backend natif » au lieu d'un no-op silencieux.
+- **Tests différentiels natif ↔ VM** (`tests/test_differential.py`) : 18 extraits embarqués,
+  3 constructions non supportées par le natif (rejet explicite + VM correcte), et les
+  `examples/*.kora` / `apps/*.kora` du dépôt (sorties + codes de retour comparés ; SKIP
+  documenté pour l'exemple d'erreur, la FFI et les VM trop lentes).
+- **Binaire hors Git** : `bin/kora.exe` retiré du suivi (reconstruit par `scripts/build.ps1`,
+  publié dans les releases GitHub et téléchargé par `scripts/download.ps1`).
 
 ## Priorité 1 — fiabilité du backend natif
 
-- `i64::MIN / -1` : le natif déclenche aujourd'hui une exception matérielle `0xC0000095`
-  (la VM enveloppe). Ajouter un test avant la division signée (ou envelopper comme la VM)
-  et couvrir le cas dans `security_audit.py`.
-- **Bornes des `vec`/`table` en paramètre de fonction** : passer aussi la longueur ou
-  propager une vérification ; aujourd'hui le natif passe un pointeur nu.
-- **Tests différentiels natif ↔ VM** systématiques (sorties + codes de retour) sur les
-  exemples et une partie des benchmarks.
 - **Diagnostics plus riches** : extraits de code colorés, suggestions applicables
   (les champs `patch_line`/`patch_with` existent déjà dans `Diagnostic`).
 - Tests unitaires Rust (`cargo test`) pour le lexer, le parseur et le vérificateur.
+- Support natif générique des tables/structures (champs, `for p in table` quelconque,
+  `for x in vec`) : aujourd'hui refusé explicitement sauf le motif particules.
+- Libération des chaînes construites à l'exécution (aujourd'hui jamais libérées).
 
 ## Priorité 2 — langage et outillage
 
-- `requires` réellement vérifié à l'entrée/sortie des fonctions ; `region` avec une
-  sémantique d'allocation réelle (arène libérée en fin de bloc).
-- `match`, `Result`/`Option`, gestion d'erreurs (`?`), modules/imports, génériques simples.
+- `ensures` (clauses de sortie) en complément de `requires` ; arène réelle pour `region`.
+- `match`, `Result`/`Option`, gestion d'erreurs (`?`), modules/imports, génériques simples,
+  closures.
 - `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`.
 - `vec` redimensionnables, `map`/`dict`, `str_split`, conversions `f64 ↔ str`.
 - API Win32 Unicode (`*W`) en plus des versions ANSI `*A`.

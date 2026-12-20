@@ -9,7 +9,7 @@ Compilateur écrit en Rust (édition 2021, **aucune dépendance externe**). Poin
 source .kora
   -> lexer.rs      jetons (indentation, littéraux, chaînes, opérateurs)
   -> parser.rs     AST (descente récursive, garde de profondeur 100)
-  -> sema.rs       types, effets (!io/!alloc/!mut), diagnostics E0xxx, statistiques de coût
+  -> sema.rs       types, effets (!io/!alloc/!mut/!ffi), diagnostics E0xxx, statistiques de coût
   -> vm.rs         exécution interprétée (kora run)
   -> x64_pe.rs     génération x86-64 + assemblage PE32+ sans CRT (kora build)
   -> fmt.rs        formateur canonique (kora fmt)
@@ -41,7 +41,8 @@ kora build <file.kora> -o out.exe compile en PE32+ Windows x86-64 natif (0 CRT)
 1. Éditer `src/*.rs`.
 2. `cargo build --release --manifest-path kora/Cargo.toml` (ou `.\build.bat` à la racine,
    qui met aussi à jour `bin\kora.exe`).
-3. `python tests\test_batteries.py`, `python tests\security_audit.py` puis les benchmarks
+3. `python tests\test_batteries.py`, `python tests\test_typecheck.py`,
+   `python tests\security_audit.py`, `python tests\test_differential.py` puis les benchmarks
    (`bench\`).
 
 Points d'entrée utiles dans `x64_pe.rs` :

@@ -52,6 +52,12 @@ jobs:
           python tests/security_audit.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Tests differentiels natif (PE32+) vs VM
+        shell: pwsh
+        run: |
+          python tests/test_differential.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Benchmarks Grand Slam + stress
         shell: pwsh
         run: |

@@ -23,31 +23,35 @@ Appelle une fonction de l'API Windows et retourne sa valeur de retour (`rax`).
 - Les arguments suivants sont évalués de gauche à droite, puis placés selon l'ABI Windows x64 :
   4 premiers dans `rcx`, `rdx`, `r8`, `r9`, les suivants sur la pile à `[rsp+32+(i-4)*8]`
   (la taille de trame est ajustée automatiquement).
-- Effet : `!io` (la fonction appelante doit déclarer `!io` ou propager l'effet).
+- Effets : `!io` **et** `!ffi` (la fonction appelante doit déclarer `!ffi`, sinon `E0315`,
+  et `!io`, sinon `E0312`, ou propager ces effets).
 - Un littéral de chaîne Kora étant un pointeur NUL-terminé, il peut être passé directement
   comme `LPCSTR` (ex. `win("MessageBoxA", 0, "Bonjour", "Kora", 0)`).
 - Les nombres passés pour les pointeurs nuls ou les constantes Win32 s'écrivent en `i64`
   (ex. `-2147483648` pour `CW_USEDEFAULT`, `13565952` pour `WS_OVERLAPPEDWINDOW`).
 
 ```kora
-fn main() !io
+fn main() !io !ffi
     win("MessageBoxA", 0, "Bonjour de Kora", "Kora", 0)
 ```
+
+> Tous les builtins de cette section (`win`, `mem_*`, `fn_addr`, `ptr_str`) exigent l'effet
+> `!ffi` (`E0315` dans `kora check`), contrôlé au site d'appel et propagé aux appelants.
 
 ### 1.2 `mem_alloc(n)` → `i64`
 
 Alloue `n` octets **zéro-remplis** via `VirtualAlloc(NULL, n, MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE)`.
 Retourne le pointeur ; en cas d'échec, panic propre (`Kora panic: allocation impossible`, code 101).
-Sans effet déclaré. Sert à construire des structures Win32 ou des tampons bruts.
+Effet requis : `!ffi`. Sert à construire des structures Win32 ou des tampons bruts.
 
 ### 1.3 `mem_load64(ptr, offset)` / `mem_load32(ptr, offset)` / `mem_load8(ptr, offset)` → `i64`
 
 Lit un entier (64, 32 ou 8 bits, étendu sur 64 bits) à l'adresse `ptr + offset`.
-`mem_load32` et `mem_load8` étendent sans signe. Sans effet déclaré.
+`mem_load32` et `mem_load8` étendent sans signe. Effet requis : `!ffi`.
 
 ### 1.4 `mem_store64(ptr, offset, valeur)` / `mem_store32(...)` / `mem_store8(...)` → `0`
 
-Écrit `valeur` (64, 32 ou 8 bits) à l'adresse `ptr + offset`. Retourne `0`. Sans effet déclaré.
+Écrit `valeur` (64, 32 ou 8 bits) à l'adresse `ptr + offset`. Retourne `0`. Effet requis : `!ffi`.
 Aucune vérification de borne : comme en C, c'est au programme de rester dans la zone allouée.
 
 ### 1.5 `fn_addr("nom_fonction_kora")` → `i64`
@@ -211,4 +215,5 @@ analysable : `win(...)` retourne `0`, `fn_addr(...)` retourne `0`, `ptr_str(...)
 un pointeur factice masquerait un bug.
 
 **Un programme qui utilise `win(...)` ou l'accès mémoire brut ne se lance donc pas avec
-`kora run` : il faut `kora build`.**
+`kora run` : il faut `kora build`.** L'analyse d'effets (`!ffi`, `E0315`) s'applique aux deux
+backends : `kora check` et `kora run` rejettent un appel FFI sans `!ffi` dans la signature.

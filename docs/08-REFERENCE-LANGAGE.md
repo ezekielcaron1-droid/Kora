@@ -71,8 +71,15 @@ fn main() !io
 - `table[Particle](n)` alloue `n` particules en **Struct-of-Arrays** (une colonne contiguë
   par champ) ; `ps.len` donne le nombre d'éléments ; `for p in ps` itère par référence
   modifiable sur chaque élément ; `p.x` accède au champ.
-- `region nom` ouvre un bloc où les allocations temporaires sont libérées en fin de bloc
-  (RAII `VirtualFree`).
+- `region nom` ouvre un bloc où les `vec` alloués dans le bloc sont libérés dès la fin du
+  bloc (`VirtualFree`), sans double libération. Un `return`, `break` ou `continue` qui sort de
+  la région saute la libération immédiate : l'épilogue de la fonction libère alors les
+  buffers (au pire une fuite jusqu'à la fin de la fonction). Ce n'est pas une arène.
+- Backend natif : seul le motif `for p in t` avec exactement
+  `p.x += p.vx * 0.016` et `p.y += p.vy * 0.016` est compilé (SIMD SSE2) ; toute autre
+  itération sur une table, `for x in vec`, ou un accès/écriture de champ hors de ce motif est
+  **refusé à la compilation** par une erreur explicite (`backend natif`), pas de binaire faux.
+  Ces programmes fonctionnent en VM (`kora run`).
 
 ## 6. Fonctions, paramètres et effets
 
@@ -87,14 +94,18 @@ fn nom(param: Type, mut autre: Type) -> TypeRetour !io
 - Le retour d'une fonction sans `->` est `unit` ; `return` sans valeur ou en fin de corps
   termine la fonction.
 - **Effets** : une fonction est **pure par défaut**. Elle doit déclarer les effets qu'elle
-  utilise, sinon erreur de compilation `E0312` :
-  - `!io` : `print`, `input`, `read_file`, `write_file`, `file_exists`, `delete_file`,
-    `env_get`, `arg_*`, `now_ms`, `clock_ms`, `sleep_ms`, et **tout appel `win(...)`**.
-    L'effet doit aussi être déclaré par toute fonction qui appelle une fonction `!io`.
-  - `!alloc`, `!mut` : reconnus par l'analyse d'effets.
+  utilise, sinon erreur de compilation (`E0312`–`E0315`) :
+  - `!io` (`E0312`) : `print`, `input`, `read_file`, `write_file`, `file_exists`,
+    `delete_file`, `env_get`, `arg_*`, `now_ms`, `clock_ms`, `sleep_ms`, `mem_*`… L'effet
+    doit aussi être déclaré par toute fonction qui appelle une fonction `!io`.
+  - `!alloc` (`E0313`), `!mut` (`E0314`) : reconnus par l'analyse d'effets.
+  - `!ffi` (`E0315`) : requis pour `win(...)`, `mem_alloc`, `mem_load*`, `mem_store*`,
+    `fn_addr`, `ptr_str` — vérifié au site d'appel. `!io` seul ne suffit plus pour la FFI.
 - Les paramètres `mut` sont autorisés (`mut ps: table[Particle]`).
-- `requires condition` est **analysé par le parseur** (stocké dans l'AST) mais **pas encore
-  vérifié** à la compilation ni exécuté.
+- `requires condition` : la condition doit être de type `bool` (`E0308`), et elle est
+  **vérifiée à l'exécution** à l'entrée de la fonction, en natif comme en VM : si elle est
+  fausse → `Kora panic: precondition non respectee (requires)` (code 101). Les fonctions avec
+  `requires` ne passent ni par les fast paths ni par l'inlining du backend natif.
 
 ## 7. Contrôle de flux
 
@@ -222,12 +233,16 @@ Les chaînes allouées dynamiquement (concaténation, `str_*`…) ne sont **jama
 
 | Builtin | Signature | Effet | Description |
 | :--- | :--- | :--- | :--- |
-| `win("Nom", args...)` | variadique `→ i64` | `!io` | appelle une fonction Win32 importée (kernel32, user32, gdi32, comdlg32) |
-| `mem_alloc(n)` | `i64 → i64` | — | `VirtualAlloc` zéro-rempli ; panic si échec |
-| `mem_load64/32/8(ptr, off)` | `(i64, i64) → i64` | — | lecture mémoire |
-| `mem_store64/32/8(ptr, off, val)` | `(i64, i64, i64) → unit` | — | écriture mémoire |
-| `fn_addr("nom")` | `str → i64` | — | adresse d'une fonction Kora (callbacks) |
-| `ptr_str(ptr)` | `i64 → str` | — | retype un pointeur en `str` |
+| `win("Nom", args...)` | variadique `→ i64` | `!io` + `!ffi` | appelle une fonction Win32 importée (kernel32, user32, gdi32, comdlg32) |
+| `mem_alloc(n)` | `i64 → i64` | `!ffi` | `VirtualAlloc` zéro-rempli ; panic si échec |
+| `mem_load64/32/8(ptr, off)` | `(i64, i64) → i64` | `!ffi` | lecture mémoire |
+| `mem_store64/32/8(ptr, off, val)` | `(i64, i64, i64) → unit` | `!ffi` | écriture mémoire |
+| `fn_addr("nom")` | `str → i64` | `!ffi` | adresse d'une fonction Kora (callbacks) |
+| `ptr_str(ptr)` | `i64 → str` | `!ffi` | retype un pointeur en `str` |
+
+L'effet `!ffi` est contrôlé au site d'appel (`E0315`) : une fonction qui appelle l'un de ces
+builtins doit déclarer `!ffi` dans sa signature, et toute fonction qui appelle une telle
+fonction doit aussi déclarer `!ffi` (comme pour `!io`).
 
 ## 12. Sécurité à l'exécution (natif **et** VM, parité garantie)
 
@@ -236,14 +251,21 @@ et sur `kora run` (vérifié par `tests/security_audit.py`) :
 
 | Situation | Comportement |
 | :--- | :--- |
-| Index hors bornes sur `vec` (lecture **et** écriture) ou `str_char`/`str_code` | `Kora panic: index hors bornes`, sortie **101** |
+| Index hors bornes sur `vec` (lecture **et** écriture, y compris via un paramètre) ou `str_char`/`str_code` | `Kora panic: index hors bornes`, sortie **101** |
 | Division ou modulo par zéro | `Kora panic: division par zero`, sortie **101** |
 | Allocation invalide (`vec`/`table` de taille ≤ 0 ou > 268 435 456) | `Kora panic: allocation invalide`, sortie **101** |
+| Précondition `requires` fausse à l'entrée d'une fonction | `Kora panic: precondition non respectee (requires)`, sortie **101** |
 | Récursion VM au-delà de 10 000 appels | `Kora panic: debordement de pile (recursion trop profonde)`, sortie **101** |
+| `i64::MIN / -1` | résultat enveloppant `i64::MIN` (pas de panic) ; `i64::MIN % -1` = `0` |
+
+Un `vec` porte sa longueur dans un en-tête de 8 octets placé avant les données
+(`[ptr-8] = len`) : le backend natif la relit pour un `vec` reçu en paramètre et pour
+`.len` / `len(v)`. Les tables SoA et les buffers FFI n'ont pas d'en-tête et ne sont pas
+bornés à l'exécution.
 
 Le tampon `stdout` est vidé avant toute panic. Le contrat complet (ce qui est garanti et ce
-qui ne l'est pas : débordement `i64` enveloppant, `i64::MIN / -1`, `vec` en paramètre, FFI)
-est dans [SECURITY.md](../SECURITY.md).
+qui ne l'est pas : débordement `i64` enveloppant, FFI, tables SoA, `region`, chaînes) est
+dans [SECURITY.md](../SECURITY.md).
 
 ## 12 bis. Codes d'erreur du vérificateur (`kora check`)
 
@@ -260,7 +282,13 @@ est dans [SECURITY.md](../SECURITY.md).
 | `E0305` | indice de tableau ou taille de `vec` non `i64` (`a["x"]`, `a[1.5]`) |
 | `E0306` | type de retour incompatible, ou `return` sans valeur dans une fonction `-> T` |
 | `E0307` | argument de type incompatible avec le paramètre déclaré |
-| `E0312` / `E0313` / `E0314` | effet `!io` / `!alloc` / `!mut` manquant dans la signature |
+| `E0308` | condition `requires` non booléenne (`requires 1`, `requires "x"`) |
+| `E0312` / `E0313` / `E0314` / `E0315` | effet `!io` / `!alloc` / `!mut` / `!ffi` manquant dans la signature |
+
+Erreurs du **backend natif** (pas des codes `E0xxx` : message `Erreur backend natif x86-64: …`
+à `kora build`, code de sortie 1 ; la VM exécute le programme) : itération sur une table hors
+du motif vectorisé particules, `for x in vec`, assignation de champ hors motif, accès de champ
+non résolu. Le message contient « backend natif ».
 
 Les types `?` (inconnus, ex. retour de `win(...)`) sont acceptés partout ; `print` et `win`
 sont variadiques. Les codes sont testés dans `tests/test_typecheck.py`.
@@ -290,12 +318,21 @@ kora build <fichier.kora> -o out.exe  Compile en PE32+ Windows x86-64 natif (0 C
 - Pas de grands entiers, pas de conversion `f64` ↔ `str`.
 - Pas d'opérateurs composés `%= &= |= ^= <<= >>=`.
 - Pas de génériques, closures, méthodes (`s.upper()`), `match`, modules, `async`.
-- Pas de vérification de bornes sur un `vec` passé en paramètre dans le backend natif
-  (la VM vérifie) ; `i64` enveloppant ; `i64::MIN / -1` plante le natif (voir `SECURITY.md`).
-- `requires` parsé mais non vérifié ; `region` sans effet sur l'allocation.
+- `i64` enveloppant sans piège ; `i64::MIN / -1` enveloppe comme la VM (voir `SECURITY.md`).
+- Backend natif limité pour les tables/structures : seul le motif vectorisé particules est
+  compilé ; le reste (`for p in table` autre, `for x in vec`, champs lus/écrits hors motif)
+  est refusé explicitement à la compilation et s'exécute en VM. Les tables SoA et buffers FFI
+  ne sont pas bornés à l'exécution (un `vec` l'est, y compris en paramètre).
+- `requires` vérifié à l'exécution (pas de clause `ensures`) ; `region` libère les `vec` du
+  bloc à sa sortie (pas une arène ; un saut hors du bloc laisse au pire une fuite).
 - La feuille de route (modules, ELF/Linux, Unicode `*W`, SIMD `f64`, `match`…) est dans
   [ROADMAP.md](../ROADMAP.md).
 - Sortie standard uniquement (pas de `stderr` dédié), entrée texte par `input()`.
 - Win32 : jeu de fonctions limité à la liste de `docs/07` (extensible en une ligne dans
   `x64_pe.rs`), versions ANSI uniquement.
-- La VM n'exécute pas le FFI Win32 ni l'accès mémoire brut.
+- La VM n'exécute pas le FFI Win32 ni l'accès mémoire brut. En revanche elle accepte les
+  arguments CLI : `kora run prog.kora a b` → `arg_count()` = 3, `arg_str(0)` = `prog.kora`,
+  `arg_str(1)` = `a`, `arg_int(2)` = 0 si non numérique.
+- `kora run` est nettement plus lente que le natif sur les boucles lourdes (ex. `fib.kora`,
+  `sum_loop.kora`, `particles.kora` dépassent 10 s en VM et sont `SKIP` dans
+  `tests/test_differential.py`).

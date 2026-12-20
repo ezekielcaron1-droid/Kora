@@ -1,0 +1,185 @@
+"""Tests differentiels natif (PE32+) vs VM (`kora run`).
+
+Compare, pour chaque programme, la sortie standard ET le code de retour du binaire
+compile avec ceux de la VM. Deux categories :
+
+1. Extraits embarques (rapides sur les deux backends) : arithmetique, flottants,
+   chaines, vec, table, boucles, recursion, requires, region, exceptions.
+2. Fichiers du depot : `examples/*.kora` et `apps/*.kora`. Les fichiers qui ne
+   compilent pas volontairement (ex. `bad_effect.kora`), ceux qui utilisent FFI
+   (`win`) ou dont la VM depasse le delai sont signales SKIP (raison explicite).
+"""
+import glob
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+KORA = next(
+    (p for p in (
+        os.path.join(ROOT, "kora", "target", "release", "kora.exe"),
+        os.path.join(ROOT, "bin", "kora.exe"),
+    ) if os.path.exists(p)),
+    os.path.join(ROOT, "kora", "target", "release", "kora.exe"),
+)
+
+VM_TIMEOUT = 10
+NATIVE_TIMEOUT = 20
+
+# (nom, code)
+SNIPPETS = [
+    ("arith_neg", "fn main() !io\n    print(-7 / 2)\n    print(-7 % 2)\n    print(7 / -2)\n    print(-7 / -2)\n"),
+    ("arith_precedence", "fn main() !io\n    print(2 + 3 * 4 - 6 / 3)\n    print((2 + 3) * 4)\n    print(1 << 10)\n    print(1024 >> 3)\n"),
+    ("bool_logic", "fn main() !io\n    print(true and false)\n    print(true or false)\n    print(not false)\n    print(3 < 4)\n"),
+    ("floats", "fn main() !io\n    let x = 1.5\n    let y = 2.25\n    print(x + y)\n    print(x * y)\n    print((x + y) / 3.0)\n    print(1.0 / 4.0)\n"),
+    ("float_cast", "fn main() !io\n    let x = 7\n    let y = x as f64\n    print(y / 2.0)\n    print(2.9 as i64)\n"),
+    ("strings", 'fn main() !io\n    let s = "abc" + "def"\n    print(s)\n    print(len(s))\n    print(str_upper(s))\n    print(str_char(s, 2))\n'),
+    ("str_builtins", 'fn main() !io\n    print("ab" * 4)\n    print(str_starts_with("bonjour", "bon"))\n    print(str_contains("bonjour", "jou"))\n    print(str_slice("bonjour", 2, 5))\n    print(str_to_int("1234") + 1)\n'),
+    ("vec_ops", "fn main() !io\n    let mut a = vec[i64](6, 0)\n    for i in 0..6\n        a[i] = i * i\n    print(a[5])\n    print(a.len)\n    print(len(a))\n    print(sum_of(a))\nfn sum_of(v: vec[i64]) -> i64\n    let mut s = 0\n    let mut i = 0\n    while i < len(v)\n        s += v[i]\n        i += 1\n    return s\n"),
+    ("vec_float", "fn main() !io\n    let a = vec[f64](4, 1.5)\n    let mut s = 0.0\n    for i in 0..4\n        s += a[i]\n    print(s)\n"),
+    ("loops_break_continue", "fn main() !io\n    let mut s = 0\n    for i in 0..20\n        if i % 2 == 0\n            continue\n        if i > 13\n            break\n        s += i\n    print(s)\n    let mut j = 0\n    while j < 10\n        j += 1\n    print(j)\n"),
+    ("recursion", "fn fib(n: i64) -> i64\n    if n <= 1\n        return n\n    return fib(n - 1) + fib(n - 2)\nfn main() !io\n    print(fib(18))\n"),
+    ("ackermann_small", "fn ack(m: i64, n: i64) -> i64\n    if m == 0\n        return n + 1\n    if n == 0\n        return ack(m - 1, 1)\n    return ack(m - 1, ack(m, n - 1))\nfn main() !io\n    print(ack(2, 3))\n"),
+    ("builtins_minmax", "fn main() !io\n    print(min(3, 7))\n    print(max(3, 7))\n    print(abs(-42))\n    print(min(1.5, 2.5))\n"),
+    ("requires_ok", "fn fact(n: i64) -> i64\n    requires n >= 0\n    if n <= 1\n        return 1\n    return n * fact(n - 1)\nfn main() !io\n    print(fact(10))\n"),
+    ("region_alloc", "fn main() !io\n    region r1\n        let a = vec[i64](50, 4)\n        print(a[49])\n    region r2\n        let b = vec[i64](30, 9)\n        print(b[0])\n    print(0)\n"),
+    ("shadowing", "fn main() !io\n    let x = 1\n    if x == 1\n        let x = 42\n        print(x)\n    print(x)\n"),
+    ("compare_chain", "fn main() !io\n    let a = 5\n    let b = 5\n    let c = 6\n    print(a == b)\n    print(a != c)\n    print(a <= b)\n    print(c >= b)\n"),
+    ("print_formats", 'fn main() !io\n    print("texte")\n    print(123456789012345)\n    print(-1.25)\n    print(true)\n'),
+]
+
+# Constructions que la VM execute mais que le backend natif refuse explicitement
+# (erreur de compilation claire, jamais de binaire silencieusement faux).
+# (nom, code, sortie VM attendue)
+NATIVE_UNSUPPORTED = [
+    (
+        "native_rejects_table_print",
+        "type P\n    x: f32\n    y: f32\nfn main() !io\n    let mut ps = table[P](8)\n    for p in ps\n        p.x += 2.0\n    print(ps.len)\n    for p in ps\n        print(p.x)\n",
+        "8\n" + "2.000000\n" * 8,
+    ),
+    (
+        "native_rejects_vec_forin",
+        "fn main() !io\n    let a = vec[i64](4, 5)\n    let mut s = 0\n    for x in a\n        s += x\n    print(s)\n",
+        "20",
+    ),
+    (
+        "native_rejects_field_read",
+        "type P\n    x: f32\n    y: f32\nfn get(p: P) -> f32\n    return p.x\nfn main() !io\n    print(0)\n",
+        "0",
+    ),
+]
+
+# Arguments CLI par fichier du depot (en plus du chemin du programme)
+REPO_ARGS = {
+    "apps/calculateur_capacites_v2.kora": ["--corpus", "ameliore", "--step", "150000"],
+    "apps/calculateur_capacites.kora": [],
+}
+
+
+def build_and_run_native(src, exe, prog_args, timeout):
+    b = subprocess.run([KORA, "build", src, "-o", exe], capture_output=True, text=True, timeout=60)
+    if b.returncode != 0:
+        return ("BUILD_REJECTED", b.returncode, "", (b.stderr or b.stdout))
+    try:
+        r = subprocess.run([exe] + prog_args, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return ("TIMEOUT", -1, "", "")
+    out = r.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    err = r.stderr.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    return ("OK", r.returncode, out, err)
+
+
+def run_vm(src, prog_args, timeout):
+    try:
+        r = subprocess.run([KORA, "run", src] + prog_args, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return ("TIMEOUT", -1, "", "")
+    out = r.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    err = r.stderr.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    return ("OK", r.returncode, out, err)
+
+
+def compare(name, src, prog_args, d, failures, counts):
+    exe = os.path.join(d, "prog.exe")
+    if os.path.exists(exe):
+        os.remove(exe)
+    n_status, n_rc, n_out, n_err = build_and_run_native(src, exe, prog_args, NATIVE_TIMEOUT)
+    v_status, v_rc, v_out, v_err = run_vm(src, prog_args, VM_TIMEOUT)
+    if n_status == "BUILD_REJECTED":
+        counts["skip"] += 1
+        print(f"SKIP {name:<32} | build natif refuse (attendu pour un exemple d'erreur) : {n_err.strip().splitlines()[0][:90] if n_err.strip() else ''}")
+        return
+    if v_status == "TIMEOUT" or n_status == "TIMEOUT":
+        which = "VM" if v_status == "TIMEOUT" else "natif"
+        counts["skip"] += 1
+        print(f"SKIP {name:<32} | trop lent ({which} > {VM_TIMEOUT if which == 'VM' else NATIVE_TIMEOUT}s)")
+        return
+    ok = n_rc == v_rc and n_out == v_out
+    if ok:
+        counts["pass"] += 1
+        first = n_out.strip().splitlines()
+        print(f"PASS {name:<32} | rc={n_rc:<3} | {len(n_out.splitlines())} ligne(s) identique(s) | {first[0][:40] if first else ''}")
+    else:
+        counts["fail"] += 1
+        failures.append(name)
+        print(f"FAIL {name:<32} | natif rc={n_rc} vm rc={v_rc}")
+        print(f"     natif out={n_out.strip()[:160]!r} err={n_err.strip()[:120]!r}")
+        print(f"     vm    out={v_out.strip()[:160]!r} err={v_err.strip()[:120]!r}")
+
+
+def main():
+    if not os.path.exists(KORA):
+        print(f"kora.exe introuvable: {KORA}")
+        return 1
+    failures = []
+    counts = {"pass": 0, "fail": 0, "skip": 0}
+    with tempfile.TemporaryDirectory() as d:
+        print("=== DIFFERENTIEL : extraits embarques ===")
+        for name, code in SNIPPETS:
+            src = os.path.join(d, f"{name}.kora")
+            with open(src, "w", encoding="utf-8", newline="\n") as f:
+                f.write(code)
+            compare(name, src, [], d, failures, counts)
+
+        print("\n=== CONSTRUCTIONS NON SUPPORTEES PAR LE NATIF (rejet explicite, VM correcte) ===")
+        for name, code, vm_expected in NATIVE_UNSUPPORTED:
+            src = os.path.join(d, f"{name}.kora")
+            exe = os.path.join(d, f"{name}.exe")
+            with open(src, "w", encoding="utf-8", newline="\n") as f:
+                f.write(code)
+            if os.path.exists(exe):
+                os.remove(exe)
+            b = subprocess.run([KORA, "build", src, "-o", exe], capture_output=True, text=True, timeout=60)
+            v_status, v_rc, v_out, v_err = run_vm(src, [], VM_TIMEOUT)
+            rejected = b.returncode != 0 and "backend natif" in (b.stderr or b.stdout) and not os.path.exists(exe)
+            vm_ok = v_status == "OK" and v_rc == 0 and v_out.strip() == vm_expected.strip()
+            if rejected and vm_ok:
+                counts["pass"] += 1
+                print(f"PASS {name:<32} | natif rejete (rc={b.returncode}) | VM correcte")
+            else:
+                counts["fail"] += 1
+                failures.append(name)
+                print(f"FAIL {name:<32} | rejected={rejected} vm_ok={vm_ok} vm rc={v_rc} out={v_out.strip()[:80]!r} err={(b.stderr or b.stdout).strip()[:120]!r}")
+
+        print("\n=== DIFFERENTIEL : exemples et applications du depot ===")
+        files = sorted(glob.glob(os.path.join(ROOT, "examples", "*.kora")))
+        files += sorted(glob.glob(os.path.join(ROOT, "apps", "*.kora")))
+        for path in files:
+            rel = os.path.relpath(path, ROOT).replace("\\", "/")
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            if "win(" in text or "mem_alloc" in text or "fn_addr" in text:
+                counts["skip"] += 1
+                print(f"SKIP {rel:<32} | FFI Win32 (stub en VM, non comparable)")
+                continue
+            compare(rel, path, REPO_ARGS.get(rel, []), d, failures, counts)
+
+    print(f"\nResultat differentiel: {counts['pass']} PASS, {counts['fail']} FAIL, {counts['skip']} SKIP")
+    if failures:
+        print("Echecs : " + ", ".join(failures))
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

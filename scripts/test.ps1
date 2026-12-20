@@ -1,12 +1,12 @@
 # Lance la suite de tests de Kora.
 #
 # Usage :
-#   .\scripts\test.ps1            tests fonctionnels (batteries, typage, audit securite)
+#   .\scripts\test.ps1            tests fonctionnels (batteries, typage, audit securite, differentiel natif/VM)
 #   .\scripts\test.ps1 -Bench     ajoute les benchmarks (necessite rustc pour la reference Rust)
 #   .\scripts\test.ps1 -All       tout (tests + benchmarks)
 #
 # Prerequis : Python 3.10+. Le compilateur est cherche dans kora\target\release\kora.exe
-# puis dans bin\kora.exe (precompile).
+# puis dans bin\kora.exe (telechargeable depuis les releases GitHub).
 
 param(
     [switch]$Bench,
@@ -24,7 +24,7 @@ if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
 }
 
 $failed = @()
-$tests = @("tests\test_batteries.py", "tests\test_typecheck.py", "tests\security_audit.py")
+$tests = @("tests\test_batteries.py", "tests\test_typecheck.py", "tests\security_audit.py", "tests\test_differential.py")
 foreach ($t in $tests) {
     Write-Host ""
     Write-Host "=== $t ===" -ForegroundColor Cyan

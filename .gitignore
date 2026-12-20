@@ -1,6 +1,9 @@
 # Build du compilateur (Rust)
 /kora/target/
 
+# Binaire du compilateur : reconstruit par scripts/build.ps1, publie dans les releases
+/bin/kora.exe
+
 # Binaires générés par les benchmarks et les exemples
 /build/
 *.pdb

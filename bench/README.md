@@ -9,8 +9,8 @@ passe sont dans [`results/`](results/).
 
 - Python 3.10+ (mesure temps, RAM via `GetProcessMemoryInfo`, compilation).
 - `rustc` dans le `PATH` pour les références Rust (`rustup`).
-- Le compilateur Kora : `kora/target/release/kora.exe` (après `cargo build --release`) ou
-  à défaut `bin/kora.exe` (précompilé).
+- Le compilateur Kora : `kora/target/release/kora.exe` (après `cargo build --release` ou
+  `scripts/build.ps1`) ou à défaut `bin/kora.exe` (reconstruit par `scripts/build.ps1`).
 - **Lancer les scripts depuis la racine du dépôt** : `python bench/run_bench.py`.
 
 Les binaires générés vont dans `build/` (ignoré par git).

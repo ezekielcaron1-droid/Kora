@@ -30,19 +30,20 @@ Aucune installation, aucun runtime : un `.exe` Windows x86-64 et c'est tout.
 
 | Ce que vous voulez | Comment |
 | :--- | :--- |
-| **Le compilateur** | [bin/kora.exe](https://github.com/ezekielcaron1-droid/Kora/raw/main/bin/kora.exe) (~840 Ko, Windows x86-64) — ou en PowerShell : `irm https://github.com/ezekielcaron1-droid/Kora/raw/main/bin/kora.exe -OutFile kora.exe` |
-| **Tout le dépôt en un zip** | [Kora-main.zip](https://github.com/ezekielcaron1-droid/Kora/archive/refs/heads/main.zip) — ou `.\scripts\download.ps1` après avoir récupéré le dépôt (télécharge et extrait dans `.\Kora-main\`) |
-| **Archive de distribution** | `release/Kora-v0.1.0-win64.zip` (+ `.sha256`), générée par `.\scripts\package.ps1` et jointe aux [releases](../../releases) |
+| **Le compilateur** | [kora.exe](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/kora.exe) (~840 Ko, Windows x86-64, joint à la dernière release) — ou en PowerShell : `irm https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/kora.exe -OutFile kora.exe` |
+| **Archive de distribution** | [Kora-v0.1.0-win64.zip](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.1.0-win64.zip) (+ [`.sha256`](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.1.0-win64.zip.sha256)) : `bin\kora.exe`, exemples, apps, docs — ou `.\scripts\download.ps1` pour la télécharger et l'extraire dans le dossier courant |
+| **Tout le code source** | [Kora-main.zip](https://github.com/ezekielcaron1-droid/Kora/archive/refs/heads/main.zip) (sans binaire : compiler avec `.\scripts\build.ps1`, Rust requis) |
 | **Binaires compilés par la CI** | Onglet **Actions** → dernier run → artefact `Kora-win64` |
 
 > Astuce : une fois `kora.exe` téléchargé, `.\kora.exe build mon_prog.kora -o mon_prog.exe` produit un exécutable natif autonome.
+> Le binaire n'est plus versionné dans Git (pour éviter un `.exe` obsolète dans les sources) : il est publié par les [releases](../../releases) et reconstruit par `.\scripts\build.ps1`.
 > Vérifiez l'archive de release avec le fichier `.sha256` joint : `Get-FileHash .\Kora-v0.1.0-win64.zip -Algorithm SHA256`.
 
 ## Démarrage express
 
 ```powershell
-# 1. Télécharger le compilateur (ou cloner le dépôt et utiliser .\bin\kora.exe)
-irm https://github.com/ezekielcaron1-droid/Kora/raw/main/bin/kora.exe -OutFile kora.exe
+# 1. Télécharger le compilateur (ou cloner le dépôt puis lancer .\scripts\build.ps1)
+irm https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/kora.exe -OutFile kora.exe
 
 # 2. Écrire un programme
 @'
@@ -58,7 +59,8 @@ fn main() !io
 .\kora.exe run hello.kora
 ```
 
-Depuis un clone du dépôt, `.\bin\kora.exe` est déjà prêt à l'emploi.
+Depuis un clone du dépôt, lancez `.\scripts\build.ps1` (ou `build.bat`) pour compiler le
+compilateur vers `bin\kora.exe` — Rust est requis. Sinon, utilisez le `kora.exe` téléchargé ci-dessus.
 
 ## Le langage en 60 secondes
 
@@ -115,16 +117,19 @@ fn main() !io
 ### Effets : les fonctions pures sont la norme
 
 Une fonction sans annotation d'effet ne peut ni imprimer, ni allouer, ni modifier son
-environnement. `!io`, `!alloc`, `!mut` déclarent ce qu'elle fait, et le compilateur le
-vérifie (`E0312`). Voir [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LANGAGE.md).
+environnement. `!io`, `!alloc`, `!mut`, `!ffi` déclarent ce qu'elle fait, et le compilateur le
+vérifie (`E0312`–`E0315`). Voir [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LANGAGE.md).
 
 ### Win32 directement dans le langage
 
 ```kora
-fn main() !io
+fn main() !io !ffi
     # Boîte de message Windows : aucun crate, aucun bindgen, aucun C
     win("MessageBoxA", 0, "Bonjour depuis Kora !", "Kora", 0)
 ```
+
+`!ffi` est l'effet dédié aux appels Win32 et à la mémoire brute (`win`, `mem_*`, `fn_addr`,
+`ptr_str`) : une fonction qui appelle ces builtins sans déclarer `!ffi` est rejetée (`E0315`).
 
 `win("Nom", args...)` résout la fonction **à la compilation** dans la table d'imports
 (`kernel32`, `user32`, `gdi32`, `comdlg32`), n'importe que les fonctions réellement
@@ -139,12 +144,12 @@ La liste complète est dans [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LAN
 | :--- | :--- |
 | **Syntaxe** | Indentation 4 espaces, `#` commentaires, `fn`, `let` / `let mut`, `if` / `elif` / `else`, `while`, `for i in a..b`, `for p in table`, `break`, `continue`, `return`, `region` |
 | **Types** | `i64`, `f64`, `f32`, `bool`, `str`, `unit`, `vec[T]`, `table[T]`, `type Nom` (structures), conversion `as` |
-| **Effets** | Fonctions pures par défaut ; `!io`, `!alloc`, `!mut` déclarés et vérifiés |
+| **Effets** | Fonctions pures par défaut ; `!io`, `!alloc`, `!mut`, `!ffi` déclarés et vérifiés (`E0312`–`E0315`) |
 | **Opérateurs** | Arithmétique, comparaisons, `and` / `or` / `not`, bit à bit `& \| ^ << >>`, `+= -= *= /=`, littéraux décimaux / `0x` / `0b` / `0o` / scientifiques |
 | **Chaînes** | `+`, `*`, comparaisons, `\n \r \t \0 \" \\`, 11 builtins (`str_find`, `str_starts_with`, `str_ends_with`, `str_cmp`, `str_upper`, `str_lower`, `str_trim`, `str_repeat`, `str_char`, `str_code`, `str_from_code`) |
 | **Builtins** | `print`, `len`, `min`, `max`, `abs`, math (`sqrt`, `sin`, `cos`, `exp`, `ln`, `pow`…), `vec[T](n, val)` |
-| **Sûreté** | Bornes, division/modulo par zéro, allocation invalide, pile VM → `Kora panic: ...`, code de sortie 101, **mêmes messages en natif et en VM** ; typage vérifié (`E0303`–`E0307`), effets (`E0312`–`E0314`) ; contrat détaillé dans [SECURITY.md](SECURITY.md) |
-| **Mémoire** | Pas de ramasse-miettes : `vec` / `table` libérés en fin de portée (`VirtualFree`), tampon `stdout` de 16 Ko, helpers runtime émis seulement si utilisés |
+| **Sûreté** | Bornes (y compris pour un `vec` passé en paramètre), division/modulo par zéro, `i64::MIN / -1` enveloppant comme la VM, allocation invalide, pile → `Kora panic: ...`, code de sortie 101, **mêmes messages en natif et en VM** ; préconditions `requires` vérifiées à l'exécution ; typage vérifié (`E0303`–`E0308`), effets (`E0312`–`E0315`) ; contrat détaillé dans [SECURITY.md](SECURITY.md) |
+| **Mémoire** | Pas de ramasse-miettes : `vec` / `table` libérés en fin de portée ou de bloc `region` (`VirtualFree`), tampon `stdout` de 16 Ko, helpers runtime émis seulement si utilisés |
 | **Natif** | x86-64 PE32+ sans CRT, allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 |
 | **Outils** | `kora build`, `kora run` (VM à parité, y compris sur les panics), `kora check`, `kora cost`, `kora ast`, `kora fmt`, sortie `--json` pour les IA |
 
@@ -300,7 +305,7 @@ l'application complète : Kora y est 1,35× plus lent que Rust, mais avec 28 % d
 Kora/
 ├── README.md, LICENSE (MIT), CHANGELOG.md, CONTRIBUTING.md, BENCHMARKS.md, SECURITY.md, ROADMAP.md
 ├── build.bat, test.bat              # raccourcis Windows (build / tests)
-├── bin/                             # binaire prêt à l'emploi (kora.exe)
+├── bin/                             # kora.exe reconstruit localement par scripts/build.ps1 (non versionné ; publié dans les releases)
 ├── kora/                            # compilateur écrit en Rust (0 dépendance)
 │   ├── Cargo.toml, Cargo.lock, README.md
 │   └── src/  lexer.rs  parser.rs  sema.rs  vm.rs  x64_pe.rs  fmt.rs  ast.rs  json.rs  main.rs
@@ -312,8 +317,9 @@ Kora/
 │                                    #   batteries, Win32 FFI, référence du langage
 ├── tests/
 │   ├── test_batteries.py            # 11 programmes natif + VM comparés à Python, panics
-│   ├── test_typecheck.py            # 31 cas : 21 rejets attendus, 10 positifs natif + VM
-│   └── security_audit.py            # parité natif/VM S1–S9, récursion VM R1–R2, fuzzing F1–F7
+│   ├── test_typecheck.py            # 36 cas : 25 rejets attendus, 11 positifs natif + VM
+│   ├── security_audit.py            # parité natif/VM S1–S13, P1–P8, récursion VM R1–R2, fuzzing F1–F7
+│   └── test_differential.py         # différentiel natif (PE32+) vs VM : 26 cas + exemples/apps du dépôt
 ├── bench/
 │   ├── run_bench.py                 # Grand Slam (Kora / Rust / Python)
 │   ├── run_academic_bench.py        # CLBG / SciMark
@@ -324,9 +330,9 @@ Kora/
 │   └── stress/, real_coding/, *.kora, *.rs, *.py
 ├── scripts/
 │   ├── build.ps1                    # cargo build + copie vers bin\kora.exe
-│   ├── test.ps1                     # batteries + typage + audit sécurité (-Bench, -All pour les benchmarks)
+│   ├── test.ps1                     # batteries + typage + audit sécurité + différentiel (-Bench, -All pour les benchmarks)
 │   ├── package.ps1                  # release\Kora-v0.1.0-win64.zip + .sha256
-│   └── download.ps1                 # télécharge et extrait le dépôt
+│   └── download.ps1                 # télécharge et extrait l'archive de la dernière release
 ├── release/                         # archive générée (non versionnée)
 └── .github/workflows/
     ├── ci.yml                       # build + exemples + tests + benchmarks + artefact
@@ -337,11 +343,11 @@ Kora/
 
 **Prérequis pour compiler depuis les sources** : Windows x86-64, [Rust](https://rustup.rs)
 (`cargo`), [Python 3.10+](https://www.python.org/downloads/) pour les tests. Aucun
-compilateur C. Sans Rust, `bin\kora.exe` fonctionne immédiatement.
+compilateur C. Sans Rust, utilisez le `kora.exe` publié dans les releases.
 
 ```powershell
 .\build.bat          # cargo build --release + copie vers bin\kora.exe
-.\test.bat           # batteries + typage + audit sécurité
+.\test.bat           # batteries + typage + audit sécurité + différentiel natif/VM
 .\test.bat -Bench    # ajoute les 6 suites de benchmarks (nécessite rustc)
 .\scripts\package.ps1   # fabrique release\Kora-v0.1.0-win64.zip (+ SHA256)
 ```
@@ -358,8 +364,9 @@ Les tests et benchmarks cherchent le compilateur dans `kora\target\release\kora.
 
 ```powershell
 python tests\test_batteries.py        # 11/11 attendu
-python tests\test_typecheck.py        # 31/31 attendu (21 rejets + 10 positifs)
-python tests\security_audit.py        # parité natif/VM + fuzzing, rc=0 attendu
+python tests\test_typecheck.py        # 36/36 attendu (25 rejets + 11 positifs)
+python tests\security_audit.py        # parité natif/VM S1–S13, P1–P8 + fuzzing, rc=0 attendu
+python tests\test_differential.py     # différentiel natif vs VM : 26 PASS attendu (4 SKIP documentés)
 python bench\run_bench.py             # 6 benchmarks comparés à Rust et Python
 ```
 
@@ -405,20 +412,29 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 
 - **Windows x86-64 uniquement** (PE32+, API Win32 `*A` ANSI).
 - `kora run` (VM) ne peut pas exécuter les applications fenêtrées : utiliser `kora build`.
-- `requires` est analysé mais pas encore vérifié ; `region` ne change pas encore l'allocation.
-- Pas de modules/imports, pas de génériques, pas de closures, pas de `f64` vectorisé (SIMD).
+- **Backend natif** : les tables SoA et les champs de structure ne sont gérés que par le motif
+  vectorisé `for p in table` avec `p.x += p.vx * 0.016 ; p.y += p.vy * 0.016`. Toute autre
+  itération sur une table, sur un `vec` (`for x in v`) ou tout accès/écriture de champ hors de
+  ce motif est **refusé à la compilation** par une erreur explicite (pas de binaire
+  silencieusement faux) ; ces programmes fonctionnent en VM (`kora run`).
+- `for x in vec`, `match`/`Result` et les closures passent par la VM ; les génériques, modules
+  et imports ne sont pas implémentés. Pas de `f64` vectorisé (SIMD).
 - Chaînes et entrées en **ANSI** : les caractères hors page de code ANSI ne sont pas gérés
-  (pas encore d'API Win32 Unicode `*W`).
+  (pas encore d'API Win32 Unicode `*W`). Les chaînes ne sont jamais libérées.
 - Le compilateur n'est pas encore auto-hébergé (il est écrit en Rust).
-- **Débordement `i64`** enveloppant, sans contrôle ; `i64::MIN / -1` plante le binaire natif
-  (la VM enveloppe). Un `vec` passé en paramètre n'est pas borné côté natif. Les chaînes ne
-  sont jamais libérées. Détail complet et garanties : [SECURITY.md](SECURITY.md).
+- **Débordement `i64`** enveloppant (comme la VM), sans piège : documenté et testé.
+  `i64::MIN / -1` enveloppe comme la VM et `i64::MIN % -1` vaut `0`. Un `vec` passé en
+  paramètre est borné côté natif via son en-tête de longueur. Un `return`/`break`/`continue`
+  qui sort d'un bloc `region` saute la libération immédiate (l'épilogue de fonction libère :
+  fuite au pire, jamais de double libération). Détail complet et garanties :
+  [SECURITY.md](SECURITY.md).
 - Les benchmarks `fib`, `collatz` et `sum_50M` bénéficient d'optimisations dédiées du
   backend, décrites dans [BENCHMARKS.md](BENCHMARKS.md#optimisations-dédiées-à-certaines-charges).
 
 ## Feuille de route
 
-- Modules et imports, génériques simples, `requires` vérifié.
+- Modules et imports, génériques simples, `match`/`Result`, closures.
+- Support natif générique des tables/structures (au-delà du motif particules) et `for x in vec`.
 - SIMD / vectorisation des boucles signalées par `kora cost`.
 - API Win32 Unicode (`*W`) en plus des versions ANSI `*A`.
 - Support d'autres cibles (Linux ELF) et auto-hébergement à terme.

@@ -124,11 +124,13 @@ fn main() {
             }
             // La VM tourne sur un thread dont la pile est assez grande pour la récursion
             // profonde ; au-delà de `vm::MAX_CALL_DEPTH`, elle panique proprement.
+            // Arguments CLI transmis au programme : `kora run prog.kora a b` -> argv = [prog.kora, a, b].
+            let cli_args: Vec<String> = args[2..].to_vec();
             let result = std::thread::scope(|scope| {
                 match std::thread::Builder::new()
                     .name("kora-vm".to_string())
                     .stack_size(64 * 1024 * 1024)
-                    .spawn_scoped(scope, || vm::Vm::new(&program).run().map(|_| ()))
+                    .spawn_scoped(scope, || vm::Vm::with_cli_args(&program, cli_args).run().map(|_| ()))
                 {
                     Ok(handle) => handle.join().unwrap_or_else(|_| {
                         Err("débordement de pile (recursion trop profonde)".to_string())

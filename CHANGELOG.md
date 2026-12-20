@@ -5,9 +5,26 @@ Toutes les évolutions notables de Kora. Format inspiré de [Keep a Changelog](h
 ## [Non publié] — 0.1.x
 
 ### Sécurité et parité VM / natif
+- **`i64::MIN / -1`** : le natif n'émet plus `idiv` sur ce cas (exception `0xC0000095`) ; il
+  enveloppe comme la VM (`i64::MIN / -1` = `i64::MIN`, `i64::MIN % -1` = `0`), pour `/`, `%`,
+  `/=` et `%=` (helper `emit_div_mod_checked`).
+- **`vec` en paramètre** : en-tête de longueur de 8 octets avant les données ; bornes
+  vérifiées à travers un paramètre en natif ; `.len` et `len(v)` sur un `vec` natif corrigés.
+- **`requires`** vérifié à l'exécution (VM + natif, panic `precondition non respectee
+  (requires)`, rc 101) ; fast paths et inlining désactivés pour ces fonctions ; condition non
+  `bool` → `E0308`.
+- **`region`** libère effectivement les `vec` alloués dans le bloc (sans double libération).
+- **Effet `!ffi`** dédié (`E0315`) pour `win`, `mem_*`, `fn_addr`, `ptr_str` ; `!io` ne suffit
+  plus pour appeler la FFI.
+- **Backend natif — échecs explicites** : `for p in table` avec un corps autre que le motif
+  vectorisé particules, `for x in vec`, assignation de champ hors motif, accès de champ non
+  résolu → erreur de compilation claire (avant : no-op silencieux ou valeur 0). La VM reste
+  fonctionnelle pour ces programmes.
+- **Arguments CLI en VM** : `arg_count`, `arg_str`, `arg_int` (parité avec le natif).
 - **VM** : parité stricte avec le natif sur les erreurs d'exécution — index hors bornes
-  (lecture et écriture `vec`), division/modulo par zéro, allocation invalide (`n <= 0` ou
-  `> 268 435 456`) → mêmes messages `Kora panic: ...` et code de sortie **101**.
+  (lecture et écriture `vec`, y compris via un paramètre), division/modulo par zéro,
+  allocation invalide (`n <= 0` ou `> 268 435 456`), `requires` faux → mêmes messages
+  `Kora panic: ...` et code de sortie **101**.
 - **Pile de la VM** : exécution sur un thread à pile de 64 Mo et profondeur d'appel limitée
   à 10 000 → `Kora panic: debordement de pile (recursion trop profonde)` au lieu d'un crash.
 - **Backend natif** : garde `n <= 1 → 0` dans la passe Collatz (`bsf` sur 0 indéfini) ;
@@ -17,20 +34,31 @@ Toutes les évolutions notables de Kora. Format inspiré de [Keep a Changelog](h
 - Typage réellement appliqué : annotations et affectations (`E0303`), éléments de `vec` et
   initialisation `vec[T](n, val)` (`E0303`), opérateurs invalides sur `str` (`E0304`), indice
   ou taille de `vec` non `i64` (`E0305`), type de retour (`E0306`), argument d'appel
-  (`E0307`), tableau non mutable à l'indexation (`E0201`).
+  (`E0307`), tableau non mutable à l'indexation (`E0201`), `requires` non booléen (`E0308`),
+  appel FFI sans `!ffi` (`E0315`).
 - Seule conversion implicite : `i64 → f32/f64` ; `f64 → i64` exige `as i64`.
 
 ### Tests et documentation
-- `tests/security_audit.py` réécrit : parité natif/VM (S1–S9), récursion VM (R1–R2),
-  fuzzing du compilateur (F1–F7) ; code de sortie 1 en cas d'échec.
-- Nouveau `tests/test_typecheck.py` : 21 cas négatifs (code d'erreur exact) et 10 cas
-  positifs exécutés en natif et en VM.
+- `tests/security_audit.py` réécrit : parité natif/VM (S1–S13), parité de comportement
+  P1–P8 (`i64::MIN / -1`, enveloppement, `requires`, `vec` en paramètre, `region`),
+  récursion VM (R1–R2), fuzzing du compilateur (F1–F7) ; code de sortie 1 en cas d'échec.
+- Nouveau `tests/test_differential.py` : comparaison natif (PE32+) vs VM (sortie + code de
+  retour) sur 18 extraits embarqués, 3 constructions non supportées par le natif (rejet
+  explicite + VM correcte) et les exemples/applis du dépôt ; 26 PASS, 4 SKIP documentés.
+- `tests/test_typecheck.py` : 36 cas (25 négatifs avec code d'erreur exact, 11 positifs
+  exécutés en natif et en VM).
+- `scripts/test.ps1`, CI et release exécutent aussi `test_typecheck.py` et
+  `test_differential.py`.
 - `tests/test_batteries.py` : critère de panic VM aligné sur le natif (rc=101 + message).
 - Nouveaux documents `SECURITY.md` (contrat de sûreté) et `ROADMAP.md` ; limites et codes
   d'erreur mis à jour dans `docs/08-REFERENCE-LANGAGE.md` ; `BENCHMARKS.md` précise les
   optimisations dédiées à `fib(38)`, `collatz_200k` et `sum_50M`.
 - README : plus de téléchargement-exécution direct (`irm ... | iex`) ; vérification SHA256
   de l'archive de release recommandée.
+- **`bin/kora.exe` n'est plus versionné dans Git** : il est reconstruit par
+  `scripts/build.ps1`, publié dans les releases GitHub (`releases/latest/download/kora.exe`,
+  archive `.zip` + `.sha256`) et téléchargé par `scripts/download.ps1` (archive de release
+  avec vérification SHA256).
 - Release GitHub : notes rédigées (`.github/release-notes/v0.1.0.md`), nom « Kora v0.1.0 ».
 
 ## [0.1.0] — 2026-12-20

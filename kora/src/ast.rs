@@ -56,6 +56,9 @@ pub enum Effect {
     Io,
     Alloc,
     Mut,
+    /// Appels FFI Win32 / accès mémoire brut (`win`, `mem_*`, `fn_addr`, `ptr_str`).
+    /// Non sûr par conception : la signature doit le déclarer explicitement.
+    Ffi,
 }
 
 impl Effect {
@@ -64,6 +67,7 @@ impl Effect {
             Effect::Io => "io",
             Effect::Alloc => "alloc",
             Effect::Mut => "mut",
+            Effect::Ffi => "ffi",
         }
     }
 }

@@ -473,7 +473,7 @@ pub fn check(program: &Program) -> CheckReport {
         FnSig {
             params: vec![],
             ret_ty: Type::I64,
-            effects: HashSet::from([Effect::Io]),
+            effects: HashSet::from([Effect::Io, Effect::Ffi]),
         },
     );
     let ffi_builtins: [(&str, Vec<Type>, Type); 9] = [
@@ -498,7 +498,7 @@ pub fn check(program: &Program) -> CheckReport {
             FnSig {
                 params,
                 ret_ty: bret,
-                effects: HashSet::new(),
+                effects: HashSet::from([Effect::Ffi]),
             },
         );
     }
@@ -571,6 +571,28 @@ pub fn check(program: &Program) -> CheckReport {
             in_region: false,
             reported_effects: HashSet::new(),
         };
+        // `requires`: each precondition must be a boolean expression (checked at runtime on both backends).
+        for req in &f.requires {
+            let rty = ctx.check_expr(req, &mut env);
+            if !matches!(rty, Type::Bool | Type::Unknown) {
+                let span = req.span();
+                ctx.diagnostics.push(Diagnostic {
+                    code: "E0308",
+                    severity: "error",
+                    span,
+                    message: format!(
+                        "Condition `requires` de `{}` : type attendu `bool`, trouvé `{}`",
+                        f.name,
+                        rty.to_kora()
+                    ),
+                    hint: Some(
+                        "Une condition `requires` doit être une expression booléenne.".to_string(),
+                    ),
+                    patch_line: None,
+                    patch_with: None,
+                });
+            }
+        }
         for stmt in &f.body {
             ctx.check_stmt(stmt, &mut env);
         }
@@ -601,6 +623,7 @@ impl<'a> FnCtx<'a> {
                     Effect::Io => "E0312",
                     Effect::Alloc => "E0313",
                     Effect::Mut => "E0314",
+                    Effect::Ffi => "E0315",
                 },
                 severity: "error",
                 span,
@@ -1091,6 +1114,13 @@ impl<'a> FnCtx<'a> {
                                 Effect::Alloc,
                                 *span,
                                 &format!("appel à `{}`", name),
+                            );
+                        }
+                        if sig.effects.contains(&Effect::Ffi) {
+                            self.require_effect(
+                                Effect::Ffi,
+                                *span,
+                                &format!("appel FFI non sûr à `{}`", name),
                             );
                         }
                         sig.ret_ty.clone()

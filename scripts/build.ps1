@@ -3,7 +3,8 @@
 #   2. copie le compilateur dans bin\kora.exe
 #
 # Usage :  .\scripts\build.ps1      (ou double-clic sur build.bat a la racine)
-# Prerequis : Rust (https://rustup.rs). Sans Rust, utilisez bin\kora.exe deja pret.
+# Prerequis : Rust (https://rustup.rs). Sans Rust, telechargez kora.exe depuis les releases :
+#   https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/kora.exe
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -12,7 +13,7 @@ Set-Location $root
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     Write-Host "cargo (Rust) est introuvable." -ForegroundColor Yellow
     Write-Host "  - Pour compiler depuis les sources : installez Rust depuis https://rustup.rs puis relancez ce script."
-    Write-Host "  - Pour utiliser Kora sans rien compiler : bin\kora.exe est deja pret."
+    Write-Host "  - Pour utiliser Kora sans rien compiler : https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/kora.exe"
     exit 1
 }
 

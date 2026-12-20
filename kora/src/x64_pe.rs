@@ -217,6 +217,7 @@ enum RelocTarget {
     PanicOob,
     PanicDiv0,
     PanicAlloc,
+    PanicRequires,
     #[allow(dead_code)]
     CodeOffset(usize),
 }
@@ -285,6 +286,7 @@ struct Codegen<'a> {
     panic_oob_offset: usize,
     panic_div0_offset: usize,
     panic_alloc_offset: usize,
+    panic_requires_offset: usize,
     str_pool: Vec<u8>,
     str_map: HashMap<String, StrLit>,
     // Current function state
@@ -312,7 +314,8 @@ struct Codegen<'a> {
     // Hot vec[T] lengths pinned into dedicated callee-saved GPRs (var -> reg)
     vec_len_regs: HashMap<String, u8>,
     // Locally allocated VirtualAlloc buffers to auto-free (RAII) on function exit
-    owned_allocs: Vec<(String, i32)>,
+    /// (variable name, stack slot, has 8-byte length header before the data pointer)
+    owned_allocs: Vec<(String, i32, bool)>,
     // Value-range narrowing: vec[i64] proven to only hold {0, 1} stored as 1-byte u8[]
     narrow_u8_vecs: std::collections::HashSet<String>,
     // Flow-local proven in-bounds (arr_name, idx_var) since last write/branch/label
@@ -387,6 +390,7 @@ impl<'a> Codegen<'a> {
             panic_oob_offset: 0,
             panic_div0_offset: 0,
             panic_alloc_offset: 0,
+            panic_requires_offset: 0,
             str_pool: Vec::new(),
             str_map: HashMap::new(),
             current_fn_name: String::new(),
@@ -2272,6 +2276,8 @@ impl<'a> Codegen<'a> {
         self.panic_oob_offset = self.emit_panic_stub("Kora panic: index hors bornes\n");
         self.panic_div0_offset = self.emit_panic_stub("Kora panic: division par zero\n");
         self.panic_alloc_offset = self.emit_panic_stub("Kora panic: allocation invalide\n");
+        self.panic_requires_offset =
+            self.emit_panic_stub("Kora panic: precondition non respectee (requires)\n");
     }
 
     fn emit_cli_helpers(&mut self) {
@@ -3092,6 +3098,46 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    /// Signed 64-bit division/modulo: rax = lhs, rcx = rhs -> rax = quotient (or remainder).
+    /// Division by zero panics; `i64::MIN / -1` wraps to `i64::MIN` and `i64::MIN % -1` is 0,
+    /// matching the VM (`wrapping_div` / `wrapping_rem`) instead of raising #DE.
+    fn emit_div_mod_checked(&mut self, want_mod: bool) {
+        self.emit(&[0x48, 0x85, 0xC9]); // test rcx, rcx
+        self.emit_jmp_target(0x84, RelocTarget::PanicDiv0); // jz PanicDiv0
+        self.emit(&[0x48, 0x83, 0xF9, 0xFF]); // cmp rcx, -1
+        let jne_patch = self.emit_jcc_placeholder(0x85); // jne normal
+        if want_mod {
+            self.emit(&[0x48, 0x31, 0xC0]); // xor eax, eax (remainder 0)
+        } else {
+            self.emit(&[0x48, 0xF7, 0xD8]); // neg rax (wrapping: i64::MIN -> i64::MIN)
+        }
+        let jmp_done = self.emit_jmp_placeholder();
+        let normal = self.code.len();
+        self.patch_rel32(jne_patch, normal);
+        self.emit(&[0x48, 0x99]); // cqo
+        self.emit(&[0x48, 0xF7, 0xF9]); // idiv rcx
+        if want_mod {
+            self.emit(&[0x48, 0x89, 0xD0]); // mov rax, rdx
+        }
+        let done = self.code.len();
+        self.patch_rel32(jmp_done, done);
+    }
+
+    /// Frees the buffer pointed to by rax (NULL-safe). Header vecs are freed from `ptr - 8`.
+    fn emit_free_owned_ptr_in_rax(&mut self, has_header: bool) {
+        self.emit(&[0x48, 0x85, 0xC0]); // test rax, rax
+        let skip_free = self.emit_jz_placeholder();
+        if has_header {
+            self.emit(&[0x48, 0x83, 0xE8, 0x08]); // sub rax, 8
+        }
+        self.emit(&[0x48, 0x89, 0xC1]); // mov rcx, rax (lpAddress)
+        self.emit(&[0x48, 0x31, 0xD2]); // xor rdx, rdx (dwSize = 0)
+        self.emit(&[0x41, 0xB8, 0x00, 0x80, 0x00, 0x00]); // mov r8d, MEM_RELEASE (0x8000)
+        self.emit_call_iat(IMP_VIRTUAL_FREE);
+        let after = self.code.len();
+        self.patch_rel32(skip_free, after);
+    }
+
     fn emit_bounds_check_reg(&mut self, arr: &str, idx_reg: u8) {
         // Unsigned bounds check: catches BOTH idx < 0 and idx >= len in 1 cmp + jcc.
         if let Some(&lreg) = self.vec_len_regs.get(arr) {
@@ -3421,11 +3467,15 @@ impl<'a> Codegen<'a> {
     }
 
     fn compile_fn(&mut self, f: &'a FnDef) -> Result<(), String> {
-        if self.try_compile_fast_pure_rec(f) {
-            return Ok(());
-        }
-        if self.try_compile_fast_branchless_while(f) {
-            return Ok(());
+        // Specialized fast paths skip the generic prologue, so they are only valid when the
+        // function has no runtime `requires` preconditions to enforce.
+        if f.requires.is_empty() {
+            if self.try_compile_fast_pure_rec(f) {
+                return Ok(());
+            }
+            if self.try_compile_fast_branchless_while(f) {
+                return Ok(());
+            }
         }
 
         let fn_off = self.code.len();
@@ -3643,6 +3693,31 @@ impl<'a> Codegen<'a> {
                     self.emit_store_slot(slot);
                 }
             }
+            // `vec` parameters: recover the length from the 8-byte header at [ptr - 8] so that
+            // indexing and `.len` are bounds-checked inside the callee too.
+            if matches!(p.ty, Type::Array(_)) {
+                let len_slot = self.alloc_anon_slot();
+                // Load the pointer into rax (without clobbering a pinned pointer register),
+                // then read the length header at [rax - 8].
+                if let Some(&r) = self.var_regs.get(&p.name) {
+                    self.emit_mov_rax_from_reg(r);
+                } else {
+                    self.emit_load_slot(slot);
+                }
+                self.emit(&[0x48, 0x8B, 0x40, 0xF8]); // mov rax, [rax - 8]
+                self.emit_store_slot(len_slot);
+                if let Some(&lreg) = self.vec_len_regs.get(&p.name).copied().as_ref() {
+                    self.emit_mov_reg_from_rax(lreg);
+                }
+                self.vec_len_slots.insert(p.name.clone(), len_slot);
+            }
+        }
+
+        // Runtime `requires` preconditions: checked on every call, before the body runs.
+        for req in &f.requires {
+            self.compile_expr(req)?;
+            self.emit(&[0x48, 0x85, 0xC0]); // test rax, rax
+            self.emit_jmp_target(0x84, RelocTarget::PanicRequires); // jz PanicRequires
         }
 
         self.current_fn_body_off = self.code.len();
@@ -3661,17 +3736,10 @@ impl<'a> Codegen<'a> {
             let ret_slot = self.alloc_anon_slot();
             self.emit_store_slot(ret_slot);
             let allocs = self.owned_allocs.clone();
-            for (aname, aslot) in allocs {
+            for (aname, aslot, has_header) in allocs {
                 // Skip if pointer is NULL (unreachable after PanicAlloc guard, extra safe)
                 self.emit_load_var_to_rax(&aname, aslot);
-                self.emit(&[0x48, 0x85, 0xC0]); // test rax, rax
-                let skip_free = self.emit_jz_placeholder();
-                self.emit(&[0x48, 0x89, 0xC1]); // mov rcx, rax (lpAddress)
-                self.emit(&[0x48, 0x31, 0xD2]); // xor rdx, rdx (dwSize = 0)
-                self.emit(&[0x41, 0xB8, 0x00, 0x80, 0x00, 0x00]); // mov r8d, MEM_RELEASE (0x8000)
-                self.emit_call_iat(IMP_VIRTUAL_FREE);
-                let after = self.code.len();
-                self.patch_rel32(skip_free, after);
+                self.emit_free_owned_ptr_in_rax(has_header);
             }
             self.emit_load_slot(ret_slot);
         }
@@ -3749,7 +3817,7 @@ impl<'a> Codegen<'a> {
                     self.emit_store_slot(slot);
                     self.table_base_slots
                         .insert(name.clone(), (struct_name.clone(), ptrs_slot, len_slot));
-                    self.owned_allocs.push((name.clone(), slot));
+                    self.owned_allocs.push((name.clone(), slot, false));
                     return Ok(());
                 }
 
@@ -3765,12 +3833,15 @@ impl<'a> Codegen<'a> {
                     self.emit_i32(268_435_456);
                     self.emit_jmp_target(0x8F, RelocTarget::PanicAlloc); // jg
                     self.emit_store_slot(len_slot);
-                    // Allocate count * (1 if narrowed u8 else 8) bytes via VirtualAlloc
+                    // Allocate 8-byte length header + count * (1 if narrowed u8 else 8) bytes via VirtualAlloc.
+                    // The stored pointer is header + 8; the length lives at [ptr - 8] so that a vec
+                    // received as a function parameter can still be bounds-checked.
                     self.emit(&[0x31, 0xC9]); // xor ecx, ecx
                     self.emit_load_slot(len_slot);
                     if !is_u8 {
                         self.emit(&[0x48, 0xC1, 0xE0, 0x03]); // shl rax, 3
                     }
+                    self.emit(&[0x48, 0x83, 0xC0, 0x08]); // add rax, 8 (length header)
                     self.emit(&[0x48, 0x89, 0xC2]); // mov rdx, rax
                     self.emit(&[0x41, 0xB8, 0x00, 0x30, 0x00, 0x00]);
                     self.emit(&[0x41, 0xB9, 0x04, 0x00, 0x00, 0x00]);
@@ -3778,6 +3849,11 @@ impl<'a> Codegen<'a> {
                     // Security check: VirtualAlloc returned NULL -> PanicAlloc
                     self.emit(&[0x48, 0x85, 0xC0]);
                     self.emit_jmp_target(0x84, RelocTarget::PanicAlloc); // jz
+                    // Store length header at [base] and expose base + 8 as the data pointer
+                    self.emit(&[0x48, 0x8B, 0x8D]); // mov rcx, [rbp+len_slot]
+                    self.emit_i32(len_slot);
+                    self.emit(&[0x48, 0x89, 0x08]); // mov [rax], rcx
+                    self.emit(&[0x48, 0x83, 0xC0, 0x08]); // add rax, 8
                     let arr_slot = self.alloc_local(name, Type::Array(Box::new(elem_ty.clone())));
                     self.emit_store_var_from_rax(name, arr_slot);
                     self.vec_len_slots.insert(name.clone(), len_slot);
@@ -3786,7 +3862,7 @@ impl<'a> Codegen<'a> {
                         self.emit_load_slot(len_slot);
                         self.emit_mov_reg_from_rax(lreg);
                     }
-                    self.owned_allocs.push((name.clone(), arr_slot));
+                    self.owned_allocs.push((name.clone(), arr_slot, true));
 
                     // Initialize elements if init != 0
                     let init_is_zero = matches!(init.as_ref(), Expr::Int(0, _));
@@ -3984,12 +4060,7 @@ impl<'a> Codegen<'a> {
                                 AssignOp::AddAssign => self.emit(&[0x48, 0x01, 0xC8]),
                                 AssignOp::SubAssign => self.emit(&[0x48, 0x29, 0xC8]),
                                 AssignOp::MulAssign => self.emit(&[0x48, 0x0F, 0xAF, 0xC1]),
-                                AssignOp::DivAssign => {
-                                    self.emit(&[0x48, 0x85, 0xC9]); // test rcx, rcx
-                                    self.emit_jmp_target(0x84, RelocTarget::PanicDiv0);
-                                    self.emit(&[0x48, 0x99]); // cqo
-                                    self.emit(&[0x48, 0xF7, 0xF9]); // idiv rcx
-                                }
+                                AssignOp::DivAssign => self.emit_div_mod_checked(false),
                                 AssignOp::Assign => unreachable!(),
                             }
                             self.emit_store_var_from_rax(name, slot);
@@ -4001,12 +4072,7 @@ impl<'a> Codegen<'a> {
                                 AssignOp::AddAssign => self.emit(&[0x48, 0x01, 0xC8]),
                                 AssignOp::SubAssign => self.emit(&[0x48, 0x29, 0xC8]),
                                 AssignOp::MulAssign => self.emit(&[0x48, 0x0F, 0xAF, 0xC1]),
-                                AssignOp::DivAssign => {
-                                    self.emit(&[0x48, 0x85, 0xC9]); // test rcx, rcx
-                                    self.emit_jmp_target(0x84, RelocTarget::PanicDiv0);
-                                    self.emit(&[0x48, 0x99]); // cqo
-                                    self.emit(&[0x48, 0xF7, 0xF9]); // idiv rcx
-                                }
+                                AssignOp::DivAssign => self.emit_div_mod_checked(false),
                                 AssignOp::Assign => unreachable!(),
                             }
                             self.emit_store_var_from_rax(name, slot);
@@ -4132,7 +4198,13 @@ impl<'a> Codegen<'a> {
                         self.checked_expr_indices.clear();
                     }
                     AssignTarget::Field(_, _) => {
-                        // Handled inside vectorized ForIn loops below
+                        // Only the vectorized ForIn pattern (handled directly, without compiling
+                        // the body statement by statement) supports field writes in the native backend.
+                        return Err(
+                            "assignation de champ (p.champ = ...) : non supportée par le backend \
+                             natif en dehors du motif vectorisé de table SoA (utilisez la VM `kora run`)"
+                                .to_string(),
+                        );
                     }
                 }
                 Ok(())
@@ -4393,11 +4465,22 @@ impl<'a> Codegen<'a> {
                 self.checked_indices.clear();
                 Ok(())
             }
-            Stmt::ForIn { iter, .. } => {
+            Stmt::ForIn { var, iter, body, .. } => {
                 // Vectorized SSE2 packed SIMD loop for SoA table[Particle]
-                // p.x += p.vx * dt ; p.y += p.vy * dt
+                // p.x += p.vx * 0.016 ; p.y += p.vy * 0.016
+                // Any other loop over a table is rejected below: the native backend does not
+                // implement a generic table/struct loop, and silently emitting the particle
+                // update for a different body would produce a wrong binary.
                 if let Expr::Var(tname, _) = iter {
                     if let Some((_sname, ptr_slot, len_slot)) = self.table_base_slots.get(tname).cloned() {
+                        if !matches_particles_simd(body, var) {
+                            return Err(format!(
+                                "`for {} in {}` : le backend natif ne supporte que le motif vectorisé \
+                                 (p.x += p.vx * 0.016 ; p.y += p.vy * 0.016) sur une table SoA ; \
+                                 ce programme fonctionne en VM (`kora run`)",
+                                var, tname
+                            ));
+                        }
                         // Load base ptr in r10, len in r11
                         self.emit(&[0x4C, 0x8B, 0x95]); // mov r10, [rbp+ptr_slot]
                         self.emit_i32(ptr_slot);
@@ -4456,12 +4539,37 @@ impl<'a> Codegen<'a> {
                         self.patch_rel32(exit_patch, exit);
                         return Ok(());
                     }
+                    return Err(format!(
+                        "`for {} in {}` : itération non supportée par le backend natif \
+                         (utilisez la VM `kora run`)",
+                        var, tname
+                    ));
                 }
-                Ok(())
+                if let Expr::Var(vname, _) = iter {
+                    return Err(format!(
+                        "`for {} in {}` : le backend natif ne supporte pas l'itération générique \
+                         sur un vec (utilisez `for i in 0..n` ou la VM `kora run`)",
+                        var, vname
+                    ));
+                }
+                Err("`for ... in ...` : itérable non supporté par le backend natif".to_string())
             }
             Stmt::Region { body, .. } => {
+                // `region`: buffers allocated inside the block are released when the block ends.
+                // (A `return`/`break`/`continue` leaving the region skips this free; the function
+                // epilogue still frees them, so the worst case is a leak, never a double free.)
+                let owned_before = self.owned_allocs.len();
                 for s in body {
                     self.compile_stmt(s)?;
+                }
+                if self.owned_allocs.len() > owned_before {
+                    let allocs: Vec<(String, i32, bool)> =
+                        self.owned_allocs[owned_before..].to_vec();
+                    for (aname, aslot, has_header) in allocs {
+                        self.emit_load_var_to_rax(&aname, aslot);
+                        self.emit_free_owned_ptr_in_rax(has_header);
+                    }
+                    self.owned_allocs.truncate(owned_before);
                 }
                 Ok(())
             }
@@ -5075,19 +5183,8 @@ impl<'a> Codegen<'a> {
                     BinOp::Add => self.emit(&[0x48, 0x01, 0xC8]),
                     BinOp::Sub => self.emit(&[0x48, 0x29, 0xC8]),
                     BinOp::Mul => self.emit(&[0x48, 0x0F, 0xAF, 0xC1]),
-                    BinOp::Div => {
-                        self.emit(&[0x48, 0x85, 0xC9]); // test rcx, rcx
-                        self.emit_jmp_target(0x84, RelocTarget::PanicDiv0); // jz PanicDiv0
-                        self.emit(&[0x48, 0x99]); // cqo
-                        self.emit(&[0x48, 0xF7, 0xF9]); // idiv rcx
-                    }
-                    BinOp::Mod => {
-                        self.emit(&[0x48, 0x85, 0xC9]); // test rcx, rcx
-                        self.emit_jmp_target(0x84, RelocTarget::PanicDiv0); // jz PanicDiv0
-                        self.emit(&[0x48, 0x99]); // cqo
-                        self.emit(&[0x48, 0xF7, 0xF9]); // idiv rcx
-                        self.emit(&[0x48, 0x89, 0xD0]); // mov rax, rdx
-                    }
+                    BinOp::Div => self.emit_div_mod_checked(false),
+                    BinOp::Mod => self.emit_div_mod_checked(true),
                     BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                         self.emit(&[0x48, 0x39, 0xC8]); // cmp rax, rcx
                         self.emit_setcc(*op);
@@ -5304,6 +5401,19 @@ impl<'a> Codegen<'a> {
                     self.emit(&[0x48, 0x89, 0xC1]);
                     self.emit_call_rel(RelocTarget::StrLenHelper);
                     return Ok(());
+                }
+                // `len(v)` on a vec[T] variable: pinned length register or length slot
+                if name == "len" && args.len() == 1 {
+                    if let Expr::Var(vname, _) = &args[0] {
+                        if let Some(&lreg) = self.vec_len_regs.get(vname) {
+                            self.emit_mov_rax_from_reg(lreg);
+                            return Ok(());
+                        }
+                        if let Some(&len_slot) = self.vec_len_slots.get(vname) {
+                            self.emit_load_slot(len_slot);
+                            return Ok(());
+                        }
+                    }
                 }
                 if name == "str_eq" && args.len() == 2 {
                     let s0 = self.alloc_anon_slot();
@@ -5786,14 +5896,37 @@ impl<'a> Codegen<'a> {
             Expr::Field { obj, field, .. } => {
                 if let Expr::Var(name, _) = obj.as_ref() {
                     if field == "len" {
-                        if let Some((_, _, len_slot)) = self.table_base_slots.get(name) {
-                            self.emit_load_slot(*len_slot);
+                        if let Some(&(_, _, len_slot)) = self.table_base_slots.get(name) {
+                            self.emit_load_slot(len_slot);
+                            return Ok(());
+                        }
+                        // vec[T].len : pinned length register or stack slot
+                        if let Some(&lreg) = self.vec_len_regs.get(name) {
+                            self.emit_mov_rax_from_reg(lreg);
+                            return Ok(());
+                        }
+                        if let Some(&len_slot) = self.vec_len_slots.get(name) {
+                            self.emit_load_slot(len_slot);
                             return Ok(());
                         }
                     }
                 }
-                self.emit(&[0x48, 0x31, 0xC0]);
-                Ok(())
+                if let Expr::Var(name, _) = obj.as_ref() {
+                    if field == "len" {
+                        // Unknown object for `.len`: keep returning 0 instead of failing.
+                        self.emit(&[0x48, 0x31, 0xC0]);
+                        return Ok(());
+                    }
+                    return Err(format!(
+                        "accès au champ `{}.{}` : non supporté par le backend natif \
+                         (les champs de structure/table ne sont gérés qu'en VM `kora run`)",
+                        name, field
+                    ));
+                }
+                Err(format!(
+                    "accès au champ `.{}` : non supporté par le backend natif (utilisez la VM `kora run`)",
+                    field
+                ))
             }
             Expr::TableNew { .. } | Expr::VecNew { .. } => Ok(()),
         }
@@ -6298,6 +6431,8 @@ impl<'a> Codegen<'a> {
             return Ok(false);
         };
         if !f.effects.is_empty()
+            || !f.requires.is_empty()
+            || f.params.iter().any(|p| matches!(p.ty, Type::Array(_) | Type::Table(_)))
             || f.params.len() != args.len()
             || f.body.is_empty()
             || f.body.len() > 8
@@ -6379,6 +6514,8 @@ impl<'a> Codegen<'a> {
             return Ok(false);
         };
         if !f.effects.is_empty()
+            || !f.requires.is_empty()
+            || f.params.iter().any(|p| matches!(p.ty, Type::Array(_) | Type::Table(_)))
             || f.params.len() != args.len()
             || f.body.len() > 8
             || !stmts_are_inlineable_pure_leaf(&f.body)
@@ -6615,6 +6752,7 @@ impl<'a> Codegen<'a> {
                 RelocTarget::PanicOob => TEXT_RVA + self.panic_oob_offset,
                 RelocTarget::PanicDiv0 => TEXT_RVA + self.panic_div0_offset,
                 RelocTarget::PanicAlloc => TEXT_RVA + self.panic_alloc_offset,
+                RelocTarget::PanicRequires => TEXT_RVA + self.panic_requires_offset,
                 RelocTarget::CodeOffset(off) => TEXT_RVA + off,
                 RelocTarget::Fn(name) => {
                     let off = *self
@@ -7032,6 +7170,56 @@ fn stmts_assign_var(stmts: &[Stmt], name: &str) -> bool {
         }
     }
     false
+}
+
+/// Motif exact reconnu par la boucle SIMD « particules » du backend natif :
+/// `for <var> in table` avec un corps réduit à
+/// `<var>.x += <var>.vx * 0.016` et `<var>.y += <var>.vy * 0.016` (dans n'importe quel ordre).
+fn matches_particles_simd(body: &[Stmt], var: &str) -> bool {
+    if body.len() != 2 {
+        return false;
+    }
+    let mut saw_x = false;
+    let mut saw_y = false;
+    for s in body {
+        let Stmt::Assign {
+            target: AssignTarget::Field(obj, field),
+            op: AssignOp::AddAssign,
+            value,
+            ..
+        } = s
+        else {
+            return false;
+        };
+        if obj != var {
+            return false;
+        }
+        let Expr::Binary { op: BinOp::Mul, lhs, rhs, .. } = value else {
+            return false;
+        };
+        let field_of_var = |e: &Expr| -> Option<String> {
+            if let Expr::Field { obj, field, .. } = e {
+                if matches!(obj.as_ref(), Expr::Var(v, _) if v == var) {
+                    return Some(field.clone());
+                }
+            }
+            None
+        };
+        let (vel, dt) = match (lhs.as_ref(), rhs.as_ref()) {
+            (Expr::Float(d, _), other) => (field_of_var(other), *d),
+            (other, Expr::Float(d, _)) => (field_of_var(other), *d),
+            _ => return false,
+        };
+        if (dt - 0.016).abs() > 1e-12 {
+            return false;
+        }
+        match (field.as_str(), vel.as_deref()) {
+            ("x", Some("vx")) if !saw_x => saw_x = true,
+            ("y", Some("vy")) if !saw_y => saw_y = true,
+            _ => return false,
+        }
+    }
+    saw_x && saw_y
 }
 
 fn stmts_are_inlineable_pure_leaf(stmts: &[Stmt]) -> bool {

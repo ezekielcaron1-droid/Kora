@@ -212,14 +212,18 @@ impl Parser {
         let mut effects = Vec::new();
         while matches!(self.peek_kind(), TokenKind::Bang) {
             self.advance();
-            let (eff_name, eff_span) = self.expect_ident("nom d'effet (`io`, `alloc`, `mut`)")?;
+            let (eff_name, eff_span) = self.expect_ident("nom d'effet (`io`, `alloc`, `mut`, `ffi`)")?;
             let eff = match eff_name.as_str() {
                 "io" => Effect::Io,
                 "alloc" => Effect::Alloc,
                 "mut" => Effect::Mut,
+                "ffi" => Effect::Ffi,
                 other => {
                     return Err(ParseError {
-                        message: format!("Effet inconnu: `!{}` (attendu `!io`, `!alloc` ou `!mut`)", other),
+                        message: format!(
+                            "Effet inconnu: `!{}` (attendu `!io`, `!alloc`, `!mut` ou `!ffi`)",
+                            other
+                        ),
                         span: eff_span,
                     });
                 }

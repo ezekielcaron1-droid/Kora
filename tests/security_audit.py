@@ -75,6 +75,9 @@ def main():
         ("S6_mod_by_zero", "fn main() !io\n    let x = 10\n    let y = 0\n    print(x % y)\n", "division par zero"),
         ("S7_neg_alloc", "fn main() !io\n    let a = vec[i64](-5, 0)\n    print(a[0])\n", "allocation invalide"),
         ("S8_huge_alloc", "fn main() !io\n    let a = vec[i64](999999999999, 0)\n    print(a[0])\n", "allocation invalide"),
+        ("S10_vec_param_oob", "fn get(v: vec[i64], i: i64) -> i64\n    return v[i]\nfn main() !io\n    let a = vec[i64](5, 3)\n    print(get(a, 7))\n", "index hors bornes"),
+        ("S11_vec_param_neg", "fn get(v: vec[i64], i: i64) -> i64\n    return v[i]\nfn main() !io\n    let a = vec[i64](5, 3)\n    print(get(a, -1))\n", "index hors bornes"),
+        ("S12_requires", "fn half(n: i64) -> i64\n    requires n >= 0\n    return n / 2\nfn main() !io\n    print(half(10))\n    print(half(-3))\n", "precondition non respectee (requires)"),
     ]
     for name, code, panic in sec_tests:
         expected = f"Kora panic: {panic}"
@@ -101,6 +104,43 @@ def main():
     if not s9_ok:
         failures.append("S9_effect_bypass")
     print(f"  {'PASS' if s9_ok else 'FAIL'} S9_effect_bypass   | build natif rejete rc={n_rc} | vm rejetee rc={v_rc}")
+
+    # S13 : FFI sans effet `!ffi` -> rejet a la compilation (natif ET VM)
+    ffi_bad = "fn main() !io\n    let p = mem_alloc(16)\n    print(p)\n"
+    n_status, n_rc, n_msg = run_kora_build_and_exec("S13_ffi_effect", ffi_bad)
+    v_status, v_rc, v_msg = run_kora_vm("S13_ffi_effect", ffi_bad)
+    s13_ok = (
+        n_status == "BUILD_REJECTED" and n_rc == 1 and "E0315" in n_msg
+        and v_status == "EXECUTED" and v_rc == 1 and "E0315" in v_msg
+    )
+    if not s13_ok:
+        failures.append("S13_ffi_effect")
+    print(f"  {'PASS' if s13_ok else 'FAIL'} S13_ffi_effect     | build natif rejete rc={n_rc} | vm rejetee rc={v_rc}")
+
+    print("\n=== PARITE DE VALEURS (natif == VM, rc=0) ===")
+    parity_tests = [
+        ("P1_min_div", "fn main() !io\n    let x = -9223372036854775807 - 1\n    let y = -1\n    print(x / y)\n    print(x % y)\n", "-9223372036854775808\n0"),
+        ("P2_divassign_neg", "fn main() !io\n    let mut x = 100\n    let y = 7\n    x /= y\n    print(x)\n", "14"),
+        ("P3_overflow_wrap", "fn main() !io\n    let a = 9223372036854775807\n    print(a + 1)\n    let b = -9223372036854775807 - 1\n    print(b - 1)\n", "-9223372036854775808\n9223372036854775807"),
+        ("P4_requires_ok", "fn half(n: i64) -> i64\n    requires n >= 0\n    return n / 2\nfn main() !io\n    print(half(10))\n", "5"),
+        ("P5_requires_rec_ok", "fn f(n: i64) -> i64\n    requires n >= 0\n    if n <= 1\n        return n\n    return f(n - 1) + f(n - 2)\nfn main() !io\n    print(f(10))\n", "55"),
+        ("P6_vec_param_ok", "fn get(v: vec[i64], i: i64) -> i64\n    return v[i]\nfn main() !io\n    let a = vec[i64](5, 3)\n    print(get(a, 4))\n    print(a.len)\n", "3\n5"),
+        ("P7_vec_param_len_loop", "fn sum(v: vec[i64]) -> i64\n    let mut s = 0\n    let mut i = 0\n    while i < v.len\n        s += v[i]\n        i += 1\n    return s\nfn main() !io\n    let a = vec[i64](5, 3)\n    print(sum(a))\n", "15"),
+        ("P8_region", "fn work() !io\n    region scratch\n        let a = vec[i64](100, 7)\n        print(a[5])\n    print(1)\nfn main() !io\n    work()\n    work()\n", "7\n1\n7\n1"),
+    ]
+    for name, code, expected in parity_tests:
+        n_status, n_rc, n_msg = run_kora_build_and_exec(name, code)
+        v_status, v_rc, v_msg = run_kora_vm(name, code)
+        n_out = n_msg.replace("\r\n", "\n").strip()
+        v_out = v_msg.replace("\r\n", "\n").strip()
+        ok = (
+            n_status == "EXECUTED" and v_status == "EXECUTED"
+            and n_rc == 0 and v_rc == 0
+            and n_out == expected and v_out == expected
+        )
+        if not ok:
+            failures.append(name)
+        print(f"  {'PASS' if ok else 'FAIL'} {name:<22} | natif rc={n_rc} {n_out.splitlines()[0] if n_out else ''} | vm rc={v_rc} {v_out.splitlines()[0] if v_out else ''}")
 
     print("\n=== RECURSION PROFONDE (VM) ===")
     deep = "fn f(n: i64) -> i64\n    if n <= 0\n        return 0\n    return 1 + f(n - 1)\nfn main() !io\n    print(f(200000))\n"

@@ -30,11 +30,11 @@ Sans Rust, `bin\kora.exe` fonctionne immédiatement.
 | Chemin | Contenu |
 | :--- | :--- |
 | `kora/` | compilateur (Rust) : lexer, parseur, sema, VM, backend x86-64/PE32+, formateur, CLI |
-| `bin/` | binaire précompilé (`kora.exe`) |
+| `bin/` | binaire local `kora.exe` reconstruit par `scripts/build.ps1` (non versionné ; publié dans les releases) |
 | `apps/` | applications écrites en Kora (`calculateur_capacites.kora`, `calculateur_capacites_v2.kora`) |
 | `examples/` | petits programmes d'exemple `.kora` |
 | `docs/` | vision, architecture, syntaxe, roadmap, décisions, batteries, Win32 FFI, référence |
-| `tests/` | `test_batteries.py`, `security_audit.py` |
+| `tests/` | `test_batteries.py`, `test_typecheck.py`, `security_audit.py`, `test_differential.py` |
 | `bench/` | charges de travail et scripts de benchmark (`bench/results/` = sorties brutes) |
 | `scripts/` | `build.ps1`, `test.ps1`, `package.ps1`, `download.ps1` |
 | `BENCHMARKS.md` | résultats consolidés |
