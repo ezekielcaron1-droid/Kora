@@ -1,6 +1,6 @@
 name: Release
 
-# Poussez un tag de la forme v0.3.0 pour creer une release GitHub avec l'archive Windows.
+# Poussez un tag de la forme v0.4.0 pour creer une release GitHub avec l'archive Windows.
 # (Les notes doivent exister dans .github/release-notes/<tag>.md.)
 on:
   push:

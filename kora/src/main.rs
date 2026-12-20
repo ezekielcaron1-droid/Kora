@@ -12,8 +12,81 @@ use std::env;
 use std::fs;
 use std::process;
 
+/// Extrait de code source avec la ligne fautive et un soulignement `^^^^`.
+fn print_source_excerpt(src: &str, line: usize, col: usize, end_col: usize) {
+    if line == 0 {
+        return;
+    }
+    if let Some(text) = src.lines().nth(line - 1) {
+        let lnum = line.to_string();
+        let pad = " ".repeat(lnum.len());
+        let trimmed = text.trim_end_matches('\r');
+        eprintln!("{} | {}", lnum, trimmed);
+        let start = col.saturating_sub(1);
+        let width = end_col.saturating_sub(col).max(1);
+        eprintln!("{} | {}{}", pad, " ".repeat(start), "^".repeat(width));
+    }
+}
+
+fn print_error_snippet(src: &str, file: &str, line: usize, col: usize, end_col: usize, message: &str) {
+    eprintln!("{}:{}:{}: {}", file, line, col, message);
+    print_source_excerpt(src, line, col, end_col);
+}
+
+/// Affiche un diagnostic du vérificateur avec l'extrait de code souligné et son aide.
+fn print_diagnostic(src: &str, file: &str, d: &sema::Diagnostic) {
+    eprintln!(
+        "{}:{}:{}: [{} {}] {}",
+        file, d.span.line, d.span.col, d.severity, d.code, d.message
+    );
+    print_source_excerpt(src, d.span.line, d.span.col, d.span.end_col);
+    if let Some(ref h) = d.hint {
+        eprintln!("    aide: {}", h);
+    }
+}
+
+/// Catalogue `kora explain E0xxx` / `kora --explain E0xxx`.
+fn explain_code(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "E0000" => "E0000 — Lecture du fichier impossible.\n  Le fichier passé à kora est absent, illisible ou n'est pas de l'UTF-8 valide.\n  Vérifiez le chemin et l'encodage (UTF-8 sans BOM).",
+        "E0001" => "E0001 — Erreur de lexage.\n  Un caractère ou un littéral est invalide (entier hors i64, chaîne non terminée, indentation\n  incohérente...). Vérifiez la ligne soulignée ; les entiers négatifs extrêmes s'écrivent\n  directement `-9223372036854775808`.",
+        "E0002" => "E0002 — Erreur de syntaxe.\n  Le parseur ne reconnaît pas la structure du programme (indentation, `:` manquant,\n  expressions mal formées...). Comparez avec la référence docs/08-REFERENCE-LANGAGE.md.",
+        "E0201" => "E0201 — Écriture dans un tableau non mutable.\n  Un `vec` ou une `table` doit être déclaré `let mut` pour être modifié.\n  Correction : `let mut a = ...`.",
+        "E0202" => "E0202 — Variable inconnue.\n  Le nom utilisé n'est pas déclaré dans la portée courante, ou n'est pas un paramètre.\n  Vérifiez l'orthographe ; pour passer une fonction à `fn_addr`, mettez son nom entre\n  guillemets : `fn_addr(\"main\")`.",
+        "E0301" => "E0301 — Nombre d'arguments incorrect.\n  La fonction appelée n'attend pas ce nombre d'arguments. Consultez sa signature (`fn`).",
+        "E0302" => "E0302 — Fonction inconnue.\n  Aucune fonction de ce nom n'est déclarée (ni builtin). Vérifiez l'orthographe ou la déclaration.",
+        "E0303" => "E0303 — Type incompatible dans une annotation ou une affectation.\n  La valeur ne correspond pas au type déclaré. Seule conversion implicite : `i64 -> f32/f64`.\n  Pour l'inverse, écrivez `x as i64`.",
+        "E0304" => "E0304 — Opérateur invalide sur `str`.\n  Les chaînes supportent `+`, `*` (répétition), les comparaisons et l'égalité, pas l'arithmétique.",
+        "E0305" => "E0305 — Indice ou taille de `vec` non entier.\n  Un indice ou une taille doit être de type `i64` (ex. `a[0]`, `vec[n]`).",
+        "E0306" => "E0306 — Type de retour incompatible.\n  La valeur retournée ne correspond pas au type annoté après `->`. Ajoutez `as i64`/`as f64` si besoin.",
+        "E0307" => "E0307 — Argument de type incompatible (ou mauvais argument pour un builtin).\n  La valeur passée ne correspond pas au type attendu. Exemple : `fn_addr` attend une chaîne\n  entre guillemets (`fn_addr(\"main\")`), pas un nom nu.",
+        "E0308" => "E0308 — `requires` non booléen.\n  La condition d'une précondition `requires` doit être de type `bool` (comparaison, `and`/`or`/`not`).",
+        "E0312" => "E0312 — Effet `!io` manquant.\n  La fonction appelle une opération d'entrée/sortie (print, fichiers, args...) sans déclarer\n  `!io` dans sa signature. Ajoutez `!io` ou propagez l'effet à l'appelant.",
+        "E0313" => "E0313 — Effet `!alloc` manquant.\n  La fonction alloue (`vec[...]`, `table[...]`) sans déclarer `!alloc`. Ajoutez `!alloc`.",
+        "E0314" => "E0314 — Effet `!mut` manquant.\n  La fonction modifie un état (variable globale ou paramètre) sans déclarer `!mut`.",
+        "E0315" => "E0315 — Effet `!ffi` manquant.\n  `win(...)`, `mem_alloc`, `mem_load*`, `mem_store*`, `fn_addr` et `ptr_str` exigent `!ffi`\n  dans la signature de la fonction appelante : `fn main() !io !ffi`.",
+        _ => return None,
+    })
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    // Mode explicatif : `kora explain E0xxx` ou `kora --explain E0xxx` (sans fichier).
+    if args.len() >= 3 && (args[1] == "--explain" || args[1] == "explain") {
+        match explain_code(&args[2]) {
+            Some(text) => {
+                println!("{}", text);
+                process::exit(0);
+            }
+            None => {
+                eprintln!(
+                    "Code inconnu: {} (codes: E0000, E0001, E0002, E0201, E0202, E0301-E0308, E0312-E0315).",
+                    args[2]
+                );
+                process::exit(1);
+            }
+        }
+    }
     if args.len() < 3 {
         print_usage();
         process::exit(1);
@@ -52,7 +125,7 @@ fn main() {
                     json::escape_json(&e.message)
                 );
             } else {
-                eprintln!("{}:{}:{}: {}", file, e.span.line, e.span.col, e.message);
+                print_error_snippet(&src, file, e.span.line, e.span.col, e.span.end_col, &e.message);
             }
             process::exit(1);
         }
@@ -72,7 +145,7 @@ fn main() {
                     json::escape_json(&e.message)
                 );
             } else {
-                eprintln!("{}:{}:{}: {}", file, e.span.line, e.span.col, e.message);
+                print_error_snippet(&src, file, e.span.line, e.span.col, e.span.end_col, &e.message);
             }
             process::exit(1);
         }
@@ -85,13 +158,7 @@ fn main() {
                 println!("{}", report.to_json(file));
             } else {
                 for d in &report.diagnostics {
-                    eprintln!(
-                        "{}:{}:{}: [{} {}] {}",
-                        file, d.span.line, d.span.col, d.severity, d.code, d.message
-                    );
-                    if let Some(ref h) = d.hint {
-                        eprintln!("    aide: {}", h);
-                    }
+                    print_diagnostic(&src, file, d);
                 }
                 println!(
                     "Kora check {}: {} fonction(s) pure(s), {} table(s) SoA, {} boucle(s) vectorisable(s), {} alloc(s) en boucle.",
@@ -295,6 +362,7 @@ fn ast_to_json(program: &ast::Program, file: &str) -> String {
 
 fn print_usage() {
     eprintln!("Usage:");
+    eprintln!("  kora explain <E0xxx>              Explique un code d'erreur (ex. E0307, E0315)");
     eprintln!("  kora check <file.kora> [--json]   Vérifie types, effets et coût mémoire");
     eprintln!("  kora cost  <file.kora> [--json]   Analyse boucles vectorisables et allocations");
     eprintln!("  kora ast   <file.kora> [--json]   Exporte la structure AST en JSON (pour IA)");

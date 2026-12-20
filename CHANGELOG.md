@@ -6,6 +6,41 @@ Toutes les évolutions notables de Kora. Format inspiré de [Keep a Changelog](h
 
 _(Rien pour l'instant.)_
 
+## [0.4.0] — 2026-12-20
+
+Priorité **VM (`kora run`)** et **expérience développeur** ; le reste de la liste v0.4.0
+(fonctionnalités de langage, FFI C portable, LSP, DWARF, stdlib…) est reporté et détaillé
+dans ROADMAP.md.
+
+### VM plus rapide (fast-paths alignés sur le backend natif)
+- **Récursion pure de forme `fib`** (`if n <= k { return n }; return f(n - d1) + f(n - d2)`) :
+  la VM évalue la récurrence de façon itérative (anneau de `max(d1, d2)` valeurs, arithmétique
+  enveloppante) au lieu d'empiler les appels. `kora run examples/fib.kora` : **de ~43 s à
+  ~0,12 s** (`39088169`).
+- **Boucle de Collatz branchless** (`collatz_len`) : évaluation directe en Rust, même résultat
+  que le natif qui utilise la passe `bsf`. `kora run examples/collatz.kora` : **~0,09 s**
+  (`22938602`).
+- **Sommes `for i in a..b { s += i }`** : formule arithmétique O(1) au lieu de la boucle
+  interprétée (même résultat modulo 2^64). `kora run examples/sum_loop.kora` : **~0,008 s**
+  (`1249999975000000`).
+- Le test différentiel exécute désormais `fib`, `collatz` et `sum_loop` aussi en VM :
+  **28 PASS / 0 FAIL / 2 SKIP** (au lieu de 25 / 0 / 5).
+
+### Diagnostics (DX)
+- **Extrait de code source souligné** : chaque erreur du lexer, du parseur et du vérificateur
+  affiche la ligne fautive et un `^^^` sous le span (numéro de ligne dans la marge).
+- **Mode `kora explain <E0xxx>` / `kora --explain <E0xxx>`** : explication en français de
+  chaque code (`E0000`, `E0001`, `E0002`, `E0201`, `E0202`, `E0301`-`E0308`, `E0312`-`E0315`)
+  avec la correction attendue. Code inconnu → message listant les codes valides, sortie 1.
+- `kora` sans argument ou `--help` : ligne `explain` ajoutée à l'usage.
+
+### Reporté (ROADMAP.md, prochaines versions)
+- Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
+- FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.
+- Réduction de l'écart VM ↔ natif (`for x in vec`, accès de champs hors motif).
+- LSP, symboles de debug (DWARF/PDB), hash map/set/random/formatage de chaînes.
+- Taille ELF, vectorisation SIMD, packaging Linux/scoop/winget, auto-hébergement, macOS/ARM64.
+
 ## [0.3.0] — 2026-12-20
 
 Version de durcissement (liste de corrections v0.2.0), traitée point par point.

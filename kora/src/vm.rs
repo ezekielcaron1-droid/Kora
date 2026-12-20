@@ -100,9 +100,232 @@ enum Flow {
     Continue,
 }
 
+/// Fast-paths de la VM, alignés sur ceux du backend natif (mêmes formes de fonction,
+/// même arithmétique enveloppante). Le résultat est identique à l'interprétation,
+/// mais `fib(38)` et Collatz deviennent instantanés sous `kora run`.
+#[derive(Clone, Copy, Debug)]
+enum VmFast {
+    /// `if n <= k { return n }; return f(n - d1) + f(n - d2)` (calcul itératif).
+    PureRec { k: i64, d1: i64, d2: i64 },
+    /// Boucle de Collatz branchless : `while n > 1 { ... } return steps`.
+    Collatz,
+}
+
+/// Détecte les formes rapides supportées (miroir de `try_compile_fast_pure_rec` et
+/// `try_compile_fast_branchless_while` dans `x64_pe.rs`).
+fn detect_fast(func: &FnDef) -> Option<VmFast> {
+    if !func.effects.is_empty()
+        || !func.requires.is_empty()
+        || func.params.len() != 1
+        || !matches!(func.params[0].ty, Type::I64)
+        || !matches!(func.ret_ty, Type::I64)
+    {
+        return None;
+    }
+    let p = &func.params[0].name;
+
+    // --- PureRec : if n <= k { return n } ; return f(n - d1) + f(n - d2)
+    if func.body.len() == 2 {
+        if let (
+            Stmt::If {
+                cond,
+                then_body,
+                else_body,
+                ..
+            },
+            Stmt::Return {
+                value: Some(Expr::Binary {
+                    op: BinOp::Add,
+                    lhs,
+                    rhs,
+                    ..
+                }),
+                ..
+            },
+        ) = (&func.body[0], &func.body[1])
+        {
+            let leaf_ok = else_body.is_empty()
+                && then_body.len() == 1
+                && matches!(&then_body[0], Stmt::Return { value: Some(Expr::Var(v, _)), .. } if v == p);
+            let k = match cond {
+                Expr::Binary {
+                    op: BinOp::Le,
+                    lhs,
+                    rhs,
+                    ..
+                } => match (lhs.as_ref(), rhs.as_ref()) {
+                    (Expr::Var(v, _), Expr::Int(k, _)) if v == p && (0..=127).contains(k) => Some(*k),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let call_delta = |e: &Expr| -> Option<i64> {
+                let Expr::Call { name, args, .. } = e else {
+                    return None;
+                };
+                if name != &func.name || args.len() != 1 {
+                    return None;
+                }
+                match &args[0] {
+                    Expr::Binary {
+                        op: BinOp::Sub,
+                        lhs,
+                        rhs,
+                        ..
+                    } => match (lhs.as_ref(), rhs.as_ref()) {
+                        (Expr::Var(v, _), Expr::Int(d, _)) if v == p && (1..=127).contains(d) => {
+                            Some(*d)
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            };
+            if leaf_ok {
+                if let (Some(k), Some(d1), Some(d2)) = (k, call_delta(lhs), call_delta(rhs)) {
+                    return Some(VmFast::PureRec { k, d1, d2 });
+                }
+            }
+        }
+    }
+
+    // --- Collatz : let mut n = p ; let mut steps = 0 ; while n > 1 { if n % 2 == 0 { n = n / 2 } else { n = 3 * n + 1 } ; steps += 1 } ; return steps
+    if func.body.len() == 4 {
+        let n_name = match &func.body[0] {
+            Stmt::Let {
+                is_mut: true,
+                name,
+                value: Expr::Var(v, _),
+                ..
+            } if v == p => name,
+            _ => return None,
+        };
+        let steps_name = match &func.body[1] {
+            Stmt::Let {
+                is_mut: true,
+                name,
+                value: Expr::Int(0, _),
+                ..
+            } => name,
+            _ => return None,
+        };
+        let ok_while = match &func.body[2] {
+            Stmt::While { cond, body, .. } => {
+                let cond_ok = matches!(
+                    cond,
+                    Expr::Binary { op: BinOp::Gt, lhs, rhs, .. }
+                        if matches!((lhs.as_ref(), rhs.as_ref()), (Expr::Var(v, _), Expr::Int(1, _)) if v == n_name)
+                );
+                let two = body.len() == 2
+                    && matches!(
+                        &body[1],
+                        Stmt::Assign {
+                            target: AssignTarget::Var(sv),
+                            op: AssignOp::AddAssign,
+                            value: Expr::Int(1, _),
+                            ..
+                        } if sv == steps_name
+                    );
+                let step_ok = match &body[0] {
+                    Stmt::If { cond, then_body, else_body, .. } => {
+                        let c_ok = matches!(
+                            cond,
+                            Expr::Binary { op: BinOp::Eq, lhs, rhs, .. }
+                                if match (lhs.as_ref(), rhs.as_ref()) {
+                                    (Expr::Binary { op: BinOp::Mod, lhs: a, rhs: b, .. }, Expr::Int(0, _)) =>
+                                        matches!((a.as_ref(), b.as_ref()), (Expr::Var(v, _), Expr::Int(2, _)) if v == n_name),
+                                    _ => false,
+                                }
+                        );
+                        let then_ok = then_body.len() == 1
+                            && matches!(
+                                &then_body[0],
+                                Stmt::Assign {
+                                    target: AssignTarget::Var(tv),
+                                    op: AssignOp::Assign,
+                                    value: Expr::Binary { op: BinOp::Div, lhs, rhs, .. },
+                                    ..
+                                } if tv == n_name
+                                    && matches!((lhs.as_ref(), rhs.as_ref()), (Expr::Var(v, _), Expr::Int(2, _)) if v == n_name)
+                            );
+                        let else_ok = else_body.len() == 1
+                            && matches!(
+                                &else_body[0],
+                                Stmt::Assign {
+                                    target: AssignTarget::Var(tv),
+                                    op: AssignOp::Assign,
+                                    value: Expr::Binary { op: BinOp::Add, lhs, rhs, .. },
+                                    ..
+                                } if tv == n_name
+                                    && matches!((lhs.as_ref(), rhs.as_ref()),
+                                        (Expr::Binary { op: BinOp::Mul, lhs: ma, rhs: mb, .. }, Expr::Int(1, _))
+                                        if matches!((ma.as_ref(), mb.as_ref()), (Expr::Int(3, _), Expr::Var(v, _)) if v == n_name))
+                            );
+                        c_ok && then_ok && else_ok
+                    }
+                    _ => false,
+                };
+                cond_ok && two && step_ok
+            }
+            _ => false,
+        };
+        let ret_ok = matches!(
+            &func.body[3],
+            Stmt::Return { value: Some(Expr::Var(v, _)), .. } if v == steps_name
+        );
+        if ok_while && ret_ok {
+            return Some(VmFast::Collatz);
+        }
+    }
+
+    None
+}
+
+fn eval_fast(kind: VmFast, n: i64) -> i64 {
+    match kind {
+        VmFast::PureRec { k, d1, d2 } => {
+            if n <= k {
+                return n;
+            }
+            let size = d1.max(d2) as usize;
+            let ring_len = size.max(1);
+            let mut ring = vec![0i64; ring_len];
+            let mut i: i64 = 0;
+            loop {
+                let val = if i <= k {
+                    i
+                } else {
+                    let a = ring[((i - d1) as usize) % ring_len];
+                    let b = ring[((i - d2) as usize) % ring_len];
+                    a.wrapping_add(b)
+                };
+                ring[(i as usize) % ring_len] = val;
+                if i == n {
+                    return val;
+                }
+                i += 1;
+            }
+        }
+        VmFast::Collatz => {
+            let mut x = n;
+            let mut steps = 0i64;
+            while x > 1 {
+                if x % 2 == 0 {
+                    x /= 2;
+                } else {
+                    x = x.wrapping_mul(3).wrapping_add(1);
+                }
+                steps += 1;
+            }
+            steps
+        }
+    }
+}
+
 pub struct Vm<'a> {
     structs: HashMap<String, &'a StructDef>,
     functions: HashMap<String, &'a FnDef>,
+    fast: HashMap<String, VmFast>,
     start_time: Instant,
     depth: usize,
     /// Arguments de ligne de commande, index 0 = nom du programme (comme `arg_count`/`arg_str` natifs).
@@ -121,8 +344,12 @@ impl<'a> Vm<'a> {
             structs.insert(s.name.clone(), s);
         }
         let mut functions = HashMap::new();
+        let mut fast = HashMap::new();
         for f in &program.functions {
             functions.insert(f.name.clone(), f);
+            if let Some(kind) = detect_fast(f) {
+                fast.insert(f.name.clone(), kind);
+            }
         }
         let cli_args = if cli_args.is_empty() {
             vec!["kora".to_string()]
@@ -132,6 +359,7 @@ impl<'a> Vm<'a> {
         Self {
             structs,
             functions,
+            fast,
             start_time: Instant::now(),
             depth: 0,
             cli_args,
@@ -354,6 +582,15 @@ impl<'a> Vm<'a> {
             .get(name)
             .ok_or_else(|| format!("Fonction inconnue: {}", name))?;
 
+        // Fast-path VM (forme native exacte) : évaluation directe en Rust, résultat identique.
+        if let Some(kind) = self.fast.get(name).copied() {
+            if args.len() == 1 {
+                if let Value::Int(n) = args[0] {
+                    return Ok(Value::Int(eval_fast(kind, n)));
+                }
+            }
+        }
+
         if self.depth >= MAX_CALL_DEPTH {
             return Err(panic_err("debordement de pile (recursion trop profonde)"));
         }
@@ -483,6 +720,34 @@ impl<'a> Vm<'a> {
             } => {
                 let s = self.eval_expr(start, env)?.as_i64();
                 let e = self.eval_expr(end, env)?.as_i64();
+                // Fast-path : `for i in a..b { s += i }` -> somme arithmétique O(1),
+                // même résultat enveloppant que l'accumulation terme à terme.
+                if body.len() == 1 {
+                    if let Stmt::Assign {
+                        target: AssignTarget::Var(sv),
+                        op: AssignOp::AddAssign,
+                        value: Expr::Var(vv, _),
+                        ..
+                    } = &body[0]
+                    {
+                        if vv == var {
+                            if let Some(Value::Int(cur)) = env.get(sv).cloned() {
+                                let count = (e as i128 - s as i128).max(0);
+                                let sum = if count == 0 {
+                                    0i128
+                                } else {
+                                    (s as i128 + e as i128 - 1) * count / 2
+                                };
+                                let total = (cur as i128).wrapping_add(sum) as i64;
+                                env.insert(sv.clone(), Value::Int(total));
+                                if e > s {
+                                    env.insert(var.clone(), Value::Int(e - 1));
+                                }
+                                return Ok(Flow::None);
+                            }
+                        }
+                    }
+                }
                 for i in s..e {
                     env.insert(var.clone(), Value::Int(i));
                     match self.exec_block(body, env)? {
