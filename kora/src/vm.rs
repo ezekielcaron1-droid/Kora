@@ -8,7 +8,7 @@ use crate::ast::*;
 /// Marqueur interne des panics d'exécution (parité avec le natif : `Kora panic: ...`, code 101).
 const PANIC_MARK: &str = "\u{0}kora-panic\u{0}";
 
-fn panic_err(msg: &str) -> String {
+pub fn panic_err(msg: &str) -> String {
     format!("{}{}", PANIC_MARK, msg)
 }
 
@@ -80,7 +80,7 @@ pub struct SoaTable {
 }
 
 impl Value {
-    fn as_i64(&self) -> i64 {
+    pub fn as_i64(&self) -> i64 {
         match self {
             Value::Int(v) => *v,
             Value::Float(v) => *v as i64,
@@ -89,7 +89,7 @@ impl Value {
         }
     }
 
-    fn as_f64(&self) -> f64 {
+    pub fn as_f64(&self) -> f64 {
         match self {
             Value::Float(v) => *v,
             Value::Int(v) => *v as f64,
@@ -98,7 +98,7 @@ impl Value {
         }
     }
 
-    fn as_bool(&self) -> bool {
+    pub fn as_bool(&self) -> bool {
         match self {
             Value::Bool(b) => *b,
             Value::Int(v) => *v != 0,
@@ -107,7 +107,7 @@ impl Value {
         }
     }
 
-    fn to_display(&self) -> String {
+    pub fn to_display(&self) -> String {
         match self {
             Value::Int(v) => v.to_string(),
             Value::Float(v) => format!("{:.6}", v),
@@ -341,6 +341,12 @@ fn detect_fast(func: &FnDef) -> Option<VmFast> {
     }
 
     None
+}
+
+/// Vrai si au moins une fonction du programme a une forme rapide de la VM d'AST
+/// (fib recursif, Collatz). La VM a bytecode s'efface alors pour ne pas regresser.
+pub fn program_has_fast_path(program: &Program) -> bool {
+    program.functions.iter().any(|f| detect_fast(f).is_some())
 }
 
 fn eval_fast(kind: VmFast, n: i64) -> i64 {
@@ -1702,7 +1708,7 @@ impl<'a> Vm<'a> {
 
 /// Conversion numérique implicite `i64 -> f64` vers un type cible (identique au backend natif).
 /// `f64 -> i64` n'est pas implicite (le vérificateur de types exige `as i64`).
-fn coerce_to(ty: &Type, v: Value) -> Value {
+pub fn coerce_to(ty: &Type, v: Value) -> Value {
     if ty.is_float() {
         match v {
             Value::Int(i) => Value::Float(i as f64),
@@ -1723,14 +1729,14 @@ fn apply_assign_op(cur: Value, op: AssignOp, rhs: Value) -> Result<Value, String
     }
 }
 
-fn str_arg(args: &[Value], i: usize) -> &str {
+pub fn str_arg(args: &[Value], i: usize) -> &str {
     match args.get(i) {
         Some(Value::Str(s)) => s.as_str(),
         _ => "",
     }
 }
 
-fn str_arg_f64(args: &[Value], i: usize) -> f64 {
+pub fn str_arg_f64(args: &[Value], i: usize) -> f64 {
     args.get(i).map(|v| v.as_f64()).unwrap_or(0.0)
 }
 
@@ -2053,7 +2059,7 @@ fn json_get_int(s: &str, key: &str) -> i64 {
     }
 }
 
-fn str_cmp_bytes(a: &str, b: &str) -> i64 {
+pub fn str_cmp_bytes(a: &str, b: &str) -> i64 {
     let ab = a.as_bytes();
     let bb = b.as_bytes();
     let n = ab.len().min(bb.len());
@@ -2071,7 +2077,7 @@ fn str_cmp_bytes(a: &str, b: &str) -> i64 {
     }
 }
 
-fn str_find_bytes(hay: &str, needle: &str) -> i64 {
+pub fn str_find_bytes(hay: &str, needle: &str) -> i64 {
     let h = hay.as_bytes();
     let n = needle.as_bytes();
     if n.is_empty() {
@@ -2088,7 +2094,7 @@ fn str_find_bytes(hay: &str, needle: &str) -> i64 {
     -1
 }
 
-fn slice_str(s: &str, start: i64, end: i64) -> String {
+pub fn slice_str(s: &str, start: i64, end: i64) -> String {
     let len = s.len() as i64;
     let st = if start < 0 {
         0
@@ -2104,7 +2110,7 @@ fn slice_str(s: &str, start: i64, end: i64) -> String {
     String::from_utf8_lossy(&s.as_bytes()[st as usize..en as usize]).into_owned()
 }
 
-fn parse_int_prefix(s: &str) -> i64 {
+pub fn parse_int_prefix(s: &str) -> i64 {
     let b = s.as_bytes();
     let mut i = 0usize;
     while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\r' | b'\n') {
@@ -2127,7 +2133,7 @@ fn parse_int_prefix(s: &str) -> i64 {
     }
 }
 
-fn eval_binary(op: BinOp, l: Value, r: Value) -> Result<Value, String> {
+pub fn eval_binary(op: BinOp, l: Value, r: Value) -> Result<Value, String> {
     // --- Chaînes : concaténation, répétition, comparaisons (ordre octet, comme le natif) ---
     if op == BinOp::Add && (matches!(l, Value::Str(_)) || matches!(r, Value::Str(_))) {
         let s = match (&l, &r) {

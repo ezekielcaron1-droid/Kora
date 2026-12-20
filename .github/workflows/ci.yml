@@ -70,10 +70,16 @@ jobs:
           python tests/test_debug.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Stdlib etendue (lot 1, VM)
+      - name: Stdlib etendue (lots 1 et 2, VM)
         shell: pwsh
         run: |
           python tests/test_stdlib.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: VM a bytecode (sous-ensemble noyau, parite AST, repli)
+        shell: pwsh
+        run: |
+          python tests/test_bytecode.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Benchmarks Grand Slam + stress
@@ -111,6 +117,9 @@ jobs:
 
       - name: Symboles de debug (DWARF v4 + .symtab : readelf, execution ELF -g)
         run: python3 tests/test_debug.py
+
+      - name: VM a bytecode (sous-ensemble noyau, parite AST, repli)
+        run: python3 tests/test_bytecode.py
 
       - name: Publier le compilateur Linux (artefact telechargeable)
         uses: actions/upload-artifact@v4

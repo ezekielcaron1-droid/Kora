@@ -1,4 +1,5 @@
 mod ast;
+mod bytecode;
 mod elf_linux;
 mod fmt;
 mod json;
@@ -301,18 +302,36 @@ fn main() {
             // profonde ; au-delà de `vm::MAX_CALL_DEPTH`, elle panique proprement.
             // Arguments CLI transmis au programme : `kora run prog.kora a b` -> argv = [prog.kora, a, b].
             let cli_args: Vec<String> = args[2..].to_vec();
-            let result = std::thread::scope(|scope| {
-                match std::thread::Builder::new()
-                    .name("kora-vm".to_string())
-                    .stack_size(64 * 1024 * 1024)
-                    .spawn_scoped(scope, || vm::Vm::with_cli_args(&program, cli_args).run().map(|_| ()))
-                {
-                    Ok(handle) => handle.join().unwrap_or_else(|_| {
-                        Err("débordement de pile (recursion trop profonde)".to_string())
-                    }),
-                    Err(e) => Err(format!("impossible de démarrer la VM: {}", e)),
+            // VM a bytecode (sous-ensemble noyau) ; `None` = programme hors sous-ensemble
+            // (ou utilisant `arg_*`, absent du sous-ensemble), on retombe alors sur
+            // l'interpreteur d'AST (`vm::Vm`). `KORA_NO_BYTECODE=1` force la VM d'AST
+            // (utile pour comparer les deux moteurs) ; `KORA_VM_TRACE=1` trace le moteur
+            // choisi sur stderr.
+            let bc = if std::env::var_os("KORA_NO_BYTECODE").is_some() {
+                None
+            } else {
+                bytecode::try_run(&program)
+            };
+            let result = match bc {
+                Some(r) => r,
+                None => {
+                    if std::env::var_os("KORA_VM_TRACE").is_some() {
+                        eprintln!("[kora] vm: ast (repli)");
+                    }
+                    std::thread::scope(|scope| {
+                    match std::thread::Builder::new()
+                        .name("kora-vm".to_string())
+                        .stack_size(64 * 1024 * 1024)
+                        .spawn_scoped(scope, || vm::Vm::with_cli_args(&program, cli_args).run().map(|_| ()))
+                    {
+                        Ok(handle) => handle.join().unwrap_or_else(|_| {
+                            Err("débordement de pile (recursion trop profonde)".to_string())
+                        }),
+                        Err(e) => Err(format!("impossible de démarrer la VM: {}", e)),
+                    }
+                    })
                 }
-            });
+            };
             if let Err(e) = result {
                 if let Some(msg) = vm::panic_message(&e) {
                     println!("Kora panic: {}", msg);

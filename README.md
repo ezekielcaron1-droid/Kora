@@ -189,7 +189,7 @@ un message explicite. Détails : [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENC
 | **Sûreté** | Bornes (y compris pour un `vec` passé en paramètre), division/modulo par zéro, `i64::MIN / -1` enveloppant comme la VM, allocation invalide, profondeur d'appel plafonnée à 10 000 (compteur natif, comme la VM), préconditions `requires` vérifiées à l'exécution : `Kora panic: ...`, code de sortie 101, **mêmes messages en natif et en VM** ; typage vérifié (`E0303`-`E0308`), effets (`E0312`-`E0315`) ; contrat détaillé dans [SECURITY.md](SECURITY.md) |
 | **Mémoire** | Pas de ramasse-miettes : `vec` / `table` libérés en fin de portée ou de bloc `region` (`VirtualFree`), tampon `stdout` de 16 Ko, helpers runtime émis seulement si utilisés |
 | **Natif** | x86-64 PE32+ sans CRT (Windows) et ELF64 sans libc (`--target linux`), allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 et FFI C portable `extern "C"` (cible Windows) ; ELF dynamique (`libc`/`libm`, trampolines ABI) avec `extern "C"` sous Linux |
-| **Outils** | `kora build`, `kora run` (VM à parité, y compris sur les panics), `kora check`, `kora cost`, `kora ast`, `kora fmt`, **`kora lsp`** (serveur LSP : diagnostics, survol, complétion, formatage), `kora build -g` (symboles de debug : table COFF pour PE32+, DWARF v4 + `.symtab` pour ELF64), sortie `--json` pour les IA |
+| **Outils** | `kora build`, `kora run` (VM à bytecode pour le sous-ensemble noyau, repli sur l'interpréteur d'AST, à parité y compris sur les panics), `kora check`, `kora cost`, `kora ast`, `kora fmt`, **`kora lsp`** (serveur LSP : diagnostics, survol, complétion, formatage), `kora build -g` (symboles de debug : table COFF pour PE32+, DWARF v4 + `.symtab` pour ELF64), sortie `--json` pour les IA |
 
 ## Benchmarks
 
@@ -429,7 +429,7 @@ kora build <file.kora> --target linux -o out          compile en ELF64 Linux x86
                                                       (cible par défaut : windows sur hôte Windows, linux sinon ;
                                                        alias acceptés : win/pe/windows, elf/linux ; -o par défaut : a.exe / a.out)
 kora build <file.kora> -g -o out      idem + symboles de debug (COFF pour PE32+, DWARF v4 + .symtab pour ELF64 ; -g ou --debug)
-kora run   <file.kora>              exécute via la VM (mêmes résultats que le natif)
+kora run   <file.kora>              exécute via la VM (bytecode pour le sous-ensemble noyau, sinon interpréteur d'AST ; mêmes résultats que le natif)
 kora check <file.kora> [--json]     vérifie types, effets et coût mémoire
 kora cost  <file.kora> [--json]     analyse boucles vectorisables et allocations
 kora ast   <file.kora> [--json]     exporte l'AST en JSON
@@ -486,6 +486,15 @@ kora lsp                            serveur LSP (JSON-RPC 2.0 sur stdin/stdout) 
   (`!io`, poignée `i64`) fonctionnent avec `kora run` ; le backend natif les refuse
   explicitement (pas de binaire silencieusement faux). Restent à faire : JSON typé imbriqué,
   serveur TCP, équivalents natifs.
+- **VM à bytecode (premier jet)** : `kora run` compile le sous-ensemble noyau (fonctions,
+  `let`/assignations, `if`/`while`/`for i in a..b`, `break`/`continue`/`return`, arithmétique et
+  comparaisons `i64`/`f64`/`bool`/`str`, casts, builtins purs maths/chaînes et `print`) en
+  instructions exécutées par une machine à pile ; tout le reste (constantes globales,
+  enums/`match`, structures, tuples, slices, `vec`/`table`, closures, `for x in …`, `defer`,
+  `region`, génériques, `requires`, `extern "C"`, stdlib étendue, `arg_*`, fast-paths
+  `fib`/Collatz/somme O(1)) retombe sur l'interpréteur d'AST, à parité stricte (mêmes sorties,
+  mêmes panics rc 101). Pas de JIT. `KORA_VM_TRACE=1` trace le moteur choisi sur stderr,
+  `KORA_NO_BYTECODE=1` force l'AST ; `tests/test_bytecode.py` (111 cas).
 - **Symboles de debug (`kora build -g` / `--debug`)** : table COFF (PE32+, pas un fichier PDB) ou
   DWARF v4 + `.symtab` (ELF64) avec noms et tailles des fonctions et lignes des statements ;
   pas de variables locales ni de types ; sans `-g`, binaires inchangés. `tests/test_debug.py`

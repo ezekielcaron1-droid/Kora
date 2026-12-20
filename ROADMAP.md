@@ -19,8 +19,11 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   explicite : chemins `path_join`/`path_basename`/`path_dirname`/`path_ext`, hasard
   `random_seed`/`random_int`/`random_f64`, `unix_ms`, `json_escape`, `format_f64` ;
   collections `map_*`/`set_*`/`queue_*` ; JSON plat `json_valid`/`json_has`/`json_get_str`/
-  `json_get_int` ; réseau TCP client `net_*`). Voir CHANGELOG.md.
-- **Restant à faire (listes v0.4.0)** : bytecode VM/JIT complet ; natif : accès de champs
+  `json_get_int` ; réseau TCP client `net_*`) ; **VM à bytecode** (premier jet : sous-ensemble
+  noyau compilé en instructions avec repli à parité sur l'interpréteur d'AST, `kora run` ;
+  pas de JIT, `tests/test_bytecode.py` 111 cas). Voir CHANGELOG.md.
+- **Restant à faire (listes v0.4.0)** : JIT et extension du bytecode au reste du langage ;
+  natif : accès de champs
   hors motif, enums/`match`, génériques, structures, tuples, slices, closures, `defer`,
   destructuration, interpolation et équivalents natifs de la stdlib étendue ; stdlib : JSON
   typé imbriqué, serveur TCP ; réduction de la taille ELF ; SIMD/vectorisation réelle ;

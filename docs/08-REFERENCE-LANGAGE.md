@@ -909,7 +909,8 @@ kora cost  <fichier.kora> [--json]    Analyse boucles vectorisables et allocatio
 kora ast   <fichier.kora> [--json]    Exporte l'AST en JSON (pour IA)
 kora fmt   <fichier.kora>             Formate en syntaxe canonique (sur stdout)
 kora lsp                              Lance le serveur LSP (JSON-RPC 2.0 sur stdin/stdout)
-kora run   <fichier.kora>             Exécute via la VM Kora
+kora run   <fichier.kora>             Exécute via la VM Kora (bytecode pour le sous-ensemble
+                                      noyau, sinon interpréteur d'AST)
 kora build <fichier.kora> [--target windows|linux] [-o sortie] [-g|--debug]
                                       Compile en natif x86-64 : PE32+ Windows (0 CRT)
                                       ou ELF64 Linux (0 libc) ; -g ajoute les symboles de debug
@@ -1023,6 +1024,52 @@ symboles de debug au binaire natif. Sans le drapeau, la sortie est **strictement
   Linux : `readelf --debug-dump=info|decodedline`, `readelf -s|-l|-S` et exécution de l'ELF
   `-g`).
 
+### 13 quinquies. VM à bytecode (`kora run`, premier jet)
+
+`kora run` tente d'abord de **compiler tout le programme en bytecode** (`kora/src/bytecode.rs`)
+et de l'exécuter sur une machine à pile écrite en Rust (pas de JIT, aucun code machine généré).
+C'est un **tout ou rien** : si le moindre élément sort du sous-ensemble noyau, le programme
+entier est exécuté par l'interpréteur d'AST habituel (`vm::Vm`), avec exactement les mêmes
+résultats.
+
+- **Sous-ensemble noyau compilé** : fonctions utilisateur (récursives, mutuellement
+  récursives), `let` et `const` locales, assignations `=`, `+=`, `-=`, `*=`, `/=`,
+  `if`/`else`, `while`, `for i in a..b`, `break`/`continue`/`return`, littéraux (`i64`,
+  `f64`, `bool`, `str`), opérateurs arithmétiques, comparaisons et logiques (`and`/`or` à
+  court-circuit, `not`), `+`/`*` et comparaisons sur `str`, concaténation `+=`, casts
+  `as i64` / `as f64` / `as f32` / `as bool`, appels de fonctions utilisateur, builtins purs
+  (`abs`, `sqrt`, `abs_f64`, `floor`, `ceil`, `round`, `sin`, `cos`, `exp`, `ln`, `pow`,
+  `min`, `max`, `len`, `str_len`, `str_concat`, `str_eq`, `str_contains`, `str_slice`,
+  `str_to_int`, `int_to_str`, `str_find`, `str_starts_with`, `str_ends_with`, `str_cmp`,
+  `str_upper`, `str_lower`, `str_trim`, `str_repeat`, `str_char`, `str_code`,
+  `str_from_code`) et `print`. Types de paramètres et de retour : `i64`, `f64`, `f32`,
+  `bool`, `str`, `unit` ou `?`.
+- **Repli sur l'interpréteur d'AST** (programme entier) : `const` de premier niveau,
+  `enum`/`match`, structures, tuples, slices, `vec`/`table`, `for x in …`, closures, `defer`,
+  `region`, destructuration, interpolation, génériques (`fn id[T]`), `requires`, `extern "C"`,
+  builtins hors liste (stdlib étendue, `arg_*`, `random_*`, `unix_ms`, E/S…), accès de champ
+  ou index, `cast` vers un autre type, variable utilisée hors de sa déclaration connue, et
+  les **formes rapides** de la VM d'AST (récursion pure de forme `fib`, Collatz, somme
+  `for i in a..b { s += i }` en O(1)), qui restent évaluées directement en Rust.
+- **Sémantique identique à la VM d'AST** : mêmes fonctions Rust partagées pour l'arithmétique
+  (`vm::eval_binary` : enveloppante, `i64::MIN / -1`, division ou modulo par zéro →
+  `Kora panic: division par zero`, rc 101), les coercitions (`i64 → f64` sur `let` annoté,
+  paramètre, retour, ou assignation à une variable flottante), les builtins chaînes et les
+  messages de panic (`index hors bornes`, `debordement de pile (recursion trop profonde)`
+  au-delà de 10 000 appels). Portée des variables **plate** par fonction (comme la table de
+  la VM d'AST : un `let` dans un bloc réutilise la même variable). La pile d'appels du
+  bytecode est explicite (les appels Kora ne consomment pas de pile Rust).
+- **Diagnostic** : `KORA_VM_TRACE=1 kora run prog.kora` affiche sur stderr le moteur choisi
+  (`[kora] vm: bytecode (N fonction(s), M instruction(s))` ou `[kora] vm: ast (repli)`) ;
+  `KORA_NO_BYTECODE=1` force l'interpréteur d'AST (comparaison des deux moteurs). Sans ces
+  variables, le comportement et les sorties sont inchangés.
+- **Tests** : `tests/test_bytecode.py` (stdlib seule, 111 cas) vérifie le moteur choisi, les
+  sorties attendues, la parité stricte bytecode ↔ AST (même code de retour, même stdout), les
+  panics rc 101 et les replis ; exécuté par la CI Windows et Linux.
+- **Limites** : premier jet sans JIT ; le bytecode couvre le noyau du langage (les
+  fonctionnalités avancées et les formes rapides restent sur l'AST) ; les boucles lourdes ne
+  bénéficient pas encore d'un gain mesurable.
+
 ## 14. Limites actuelles (V0.2)
 
 - Pas de ramasse-miettes ni de libération des chaînes allouées dynamiquement ; les
@@ -1054,6 +1101,8 @@ symboles de debug au binaire natif. Sans le drapeau, la sortie est **strictement
   disponibles qu'en VM (`kora run`) ; le backend natif les refuse par une erreur explicite
   (PE32+ et ELF). Pas encore fournis : JSON typé imbriqué, serveur TCP, équivalents natifs
   (voir § 11.5, § 11.6 et ROADMAP.md).
+- **VM à bytecode** : premier jet couvrant le sous-ensemble noyau de `kora run` (voir
+  § 13 quinquies) ; pas de JIT, et repli sur l'interpréteur d'AST hors sous-ensemble.
 - La feuille de route (modules, Unicode `*W`, SIMD `f64`, `match`…) est dans
   [ROADMAP.md](../ROADMAP.md).
 - Sortie standard uniquement (pas de `stderr` dédié), entrée texte par `input()`.

@@ -9,9 +9,9 @@ _(Rien pour l'instant.)_
 ## [0.4.0] — 2026-12-20
 
 Priorité **VM (`kora run`)** et **expérience développeur**, puis les fonctionnalités de langage,
-la FFI C portable (`extern "C"`), le serveur LSP, les symboles de debug et un premier lot de
-stdlib étendue (deux lots) ; le reste de la liste v0.4.0 (JSON imbriqué, équivalents natifs,
-bytecode/JIT…) est reporté et détaillé dans ROADMAP.md.
+la FFI C portable (`extern "C"`), le serveur LSP, les symboles de debug, la stdlib étendue
+(deux lots) et une première **VM à bytecode** (sous-ensemble noyau) ; le reste de la liste
+v0.4.0 (JSON imbriqué, équivalents natifs, JIT…) est reporté et détaillé dans ROADMAP.md.
 
 ### VM plus rapide (fast-paths alignés sur le backend natif)
 - **Récursion pure de forme `fib`** (`if n <= k { return n }; return f(n - d1) + f(n - d2)`) :
@@ -294,8 +294,36 @@ bytecode/JIT…) est reporté et détaillé dans ROADMAP.md.
   avec serveur loopback local : ping/pong, lecture jusqu'à EOF, poignées invalides, typage
   `E0301`/`E0307`, effets `E0312` pour `net_*`, refus natif des 36 builtins).
 
+### VM à bytecode (premier jet : sous-ensemble noyau, repli à parité sur l'AST)
+- Nouveau `kora/src/bytecode.rs` : `try_run(&Program) -> Option<Result<(), String>>` compile
+  **tout le programme** en instructions pour un sous-ensemble noyau, sinon renvoie `None` et
+  `kora run` exécute l'interpréteur d'AST (`vm::Vm`) comme avant. Pas de JIT.
+- Sous-ensemble compilé : fonctions utilisateur (récursives, mutuelles), `let`/`const` locales,
+  `=`/`+=`/`-=`/`*=`/`/=`, `if`/`else`, `while`, `for i in a..b`, `break`/`continue`/`return`,
+  littéraux, arithmétique/comparaisons/logique (`and`/`or` à court-circuit), `str` (`+`, `*`,
+  comparaisons, `+=`), casts `as i64`/`as f64`/`as f32`/`as bool`, appels de fonctions,
+  builtins purs (maths, chaînes, `min`/`max`/`len`) et `print`.
+- Machine à pile en Rust (pile d'opérandes + frames explicites : les appels Kora ne consomment
+  pas de pile Rust), variables en slots par fonction (portée plate, `let` réutilise le slot),
+  `for i in a..b` avec compteur caché (la variable de boucle reste modifiable par le corps).
+- Sémantique partagée avec la VM d'AST : `vm::eval_binary`, `vm::coerce_to`, helpers chaînes
+  et `vm::panic_err` rendus `pub` (mêmes résultats, mêmes coercitions `i64 -> f64`, mêmes
+  panics `division par zero`, `index hors bornes`, `debordement de pile`, rc 101).
+- Repli sur l'AST (programme entier) : `const` globales, enums/`match`, structures, tuples,
+  slices, `vec`/`table`, `for x in …`, closures, `defer`, `region`, destructuration,
+  interpolation, génériques, `requires`, `extern "C"`, builtins hors liste, accès de
+  champ/index, et les fast-paths de la VM d'AST (`fib` récursif pur, Collatz, somme
+  `for i in a..b { s += i }` O(1)) via `vm::program_has_fast_path`.
+- Diagnostic : `KORA_VM_TRACE=1` trace sur stderr le moteur choisi
+  (`[kora] vm: bytecode (N fonction(s), M instruction(s))` / `[kora] vm: ast (repli)`) ;
+  `KORA_NO_BYTECODE=1` force l'AST.
+- Tests : nouveau `tests/test_bytecode.py` (stdlib seule, **111 cas** : moteur choisi, sorties,
+  parité stricte bytecode / AST, panics rc 101, replis, arguments CLI, somme O(1) toujours
+  instantanée) ; branché dans les CI Windows et Linux.
+
 ### Reporté (ROADMAP.md, prochaines versions)
-- Bytecode VM / JIT ; équivalents natifs des fonctionnalités VM-only (enums/`match`,
+- JIT et extension de la VM à bytecode au reste du langage (collections, closures, `match`,
+  constantes globales…) ; équivalents natifs des fonctionnalités VM-only (enums/`match`,
   génériques, structures, tuples, slices, closures, `defer`, destructuration, interpolation,
   stdlib étendue).
 - JSON typé imbriqué, serveur TCP ; accès de champs hors motif en natif.
