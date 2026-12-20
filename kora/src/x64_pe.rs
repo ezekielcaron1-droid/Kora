@@ -5505,6 +5505,25 @@ impl<'a> Codegen<'a> {
                 Ok(())
             }
             Expr::Call { name, args, .. } => {
+                // Stdlib etendue (lot 1) : builtins VM uniquement, refus explicite en natif.
+                if matches!(
+                    name.as_str(),
+                    "path_join"
+                        | "path_basename"
+                        | "path_dirname"
+                        | "path_ext"
+                        | "random_seed"
+                        | "random_int"
+                        | "random_f64"
+                        | "unix_ms"
+                        | "json_escape"
+                        | "format_f64"
+                ) {
+                    return Err(format!(
+                        "`{}` : non supporte par le backend natif (utilisez `kora run`)",
+                        name
+                    ));
+                }
                 // Conversion implicite i64 -> f64 des arguments vers les paramètres flottants.
                 let coerced_args;
                 let args: &[Expr] = match self.fn_defs.get(name) {

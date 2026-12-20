@@ -8,9 +8,9 @@ _(Rien pour l'instant.)_
 
 ## [0.4.0] — 2026-12-20
 
-Priorité **VM (`kora run`)** et **expérience développeur**, puis les fonctionnalités de langage et
-la FFI C portable (`extern "C"`), le serveur LSP et les symboles de debug ; le reste de la liste
-v0.4.0 (stdlib…) est reporté
+Priorité **VM (`kora run`)** et **expérience développeur**, puis les fonctionnalités de langage,
+la FFI C portable (`extern "C"`), le serveur LSP, les symboles de debug et un premier lot de
+stdlib étendue ; le reste de la liste v0.4.0 (collections, réseau, bytecode/JIT…) est reporté
 et détaillé dans ROADMAP.md.
 
 ### VM plus rapide (fast-paths alignés sur le backend natif)
@@ -248,11 +248,35 @@ et détaillé dans ROADMAP.md.
   cohérence lignes ↔ fonctions, ELF dynamique, préfixe d'image inchangé, exécution du PE `-g` ;
   `readelf` et exécution de l'ELF `-g` en CI Linux) ; branché dans les CI Windows et Linux.
 
+### Stdlib étendue — lot 1 (builtins VM uniquement, rejet natif explicite)
+- **Chemins** (purs, séparateur `/`) : `path_join(a, b)`, `path_basename(p)`,
+  `path_dirname(p)`, `path_ext(p)`.
+- **Hasard** : `random_seed(seed)` (pur ; état = `seed ^ 0x9E3779B97F4A7C15`, jamais nul),
+  `random_int(lo, hi)` (`!io`, dans `[lo, hi[`, `hi <= lo` → `lo`, tirage sans biais
+  `((r × plage) >> 64) + lo`), `random_f64()` (`!io`, dans `[0, 1[`) — générateur xorshift64\*
+  (multiplicateur `0x2545F4914F6CDD1D`), graine initiale fixe `0x9E3779B97F4A7C15`
+  (= `random_seed(0)`), donc déterministe au lancement.
+- **Temps** : `unix_ms()` (`!io`, millisecondes depuis l'époque Unix).
+- **JSON / formatage** (purs) : `json_escape(s)` (échappe `"`, `\`, `\n`, `\r`, `\t` et
+  `< 0x20` en `\uXXXX`, sans guillemets englobants), `format_f64(x, decimals)` (`decimals`
+  borné à `0..=17`).
+- Vérificateur (`sema.rs`) : signatures des 10 builtins (effets `!io` pour `random_int`,
+  `random_f64`, `unix_ms`, listés dans `expr_has_io` pour les `const`) ; erreurs
+  `E0301`/`E0307`/`E0312`.
+- VM (`vm.rs`) : état `rng` (xorshift64\*), `next_random`, bras dans `call_fn`.
+- Backend natif (`x64_pe.rs`) : refus explicite des 10 builtins (`\`nom\` : non supporte par le
+  backend natif (utilisez \`kora run\`)`), PE32+ comme ELF.
+- Tests : nouveau `tests/test_stdlib.py` (stdlib seule, 41 cas : sorties de `kora run`,
+  séquence xorshift64\* recalculée en Python, bornes, reproductibilité, typage, effets, refus
+  natif PE et ELF) ; branché dans la CI Windows.
+
 ### Reporté (ROADMAP.md, prochaines versions)
-- Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
-- Réduction de l'écart VM ↔ natif pour les accès de champs hors motif (`for x in vec` est fait).
-- Hash map/set/random/formatage de chaînes.
-- Taille ELF, vectorisation SIMD, packaging Linux/scoop/winget, auto-hébergement, macOS/ARM64.
+- Bytecode VM / JIT ; équivalents natifs des fonctionnalités VM-only (enums/`match`,
+  génériques, structures, tuples, slices, closures, `defer`, destructuration, interpolation,
+  stdlib étendue lot 1).
+- Hash map/set/queues, analyse JSON, réseau ; accès de champs hors motif en natif.
+- Taille ELF, vectorisation SIMD, allocation de registres, packaging Linux/scoop/winget,
+  auto-hébergement, macOS/ARM64.
 
 ## [0.3.0] — 2026-12-20
 

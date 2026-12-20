@@ -441,6 +441,38 @@ pub fn check(program: &Program) -> CheckReport {
             effects: HashSet::new(),
         },
     );
+    // --- Stdlib etendue (lot 1, VM uniquement) : chemins, hasard, temps, JSON, formatage ---
+    let std1_builtins: [(&str, Vec<Type>, Type, bool); 10] = [
+        ("path_join", vec![Type::Str, Type::Str], Type::Str, false),
+        ("path_basename", vec![Type::Str], Type::Str, false),
+        ("path_dirname", vec![Type::Str], Type::Str, false),
+        ("path_ext", vec![Type::Str], Type::Str, false),
+        ("random_seed", vec![Type::I64], Type::Unit, false),
+        ("random_int", vec![Type::I64, Type::I64], Type::I64, true),
+        ("random_f64", vec![], Type::F64, true),
+        ("unix_ms", vec![], Type::I64, true),
+        ("json_escape", vec![Type::Str], Type::Str, false),
+        ("format_f64", vec![Type::F64, Type::I64], Type::Str, false),
+    ];
+    for (bname, bparams, bret, io) in std1_builtins {
+        let params = bparams
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| (format!("arg{}", i), t, false))
+            .collect();
+        fns.insert(
+            bname.to_string(),
+            FnSig {
+                params,
+                ret_ty: bret,
+                effects: if io {
+                    HashSet::from([Effect::Io])
+                } else {
+                    HashSet::new()
+                },
+            },
+        );
+    }
     // --- Batteries incluses : chaînes, min/max ---
     let str_builtins: [(&str, Vec<Type>, Type); 11] = [
         ("str_find", vec![Type::Str, Type::Str], Type::I64),
@@ -2138,6 +2170,9 @@ fn expr_has_io(expr: &Expr) -> bool {
                 || name == "delete_file"
                 || name == "env_get"
                 || name == "input"
+                || name == "random_int"
+                || name == "random_f64"
+                || name == "unix_ms"
                 || args.iter().any(expr_has_io)
         }
         Expr::Binary { lhs, rhs, .. } => expr_has_io(lhs) || expr_has_io(rhs),

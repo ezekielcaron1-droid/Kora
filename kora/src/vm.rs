@@ -380,6 +380,8 @@ pub struct Vm<'a> {
     functions: HashMap<String, &'a FnDef>,
     fast: HashMap<String, VmFast>,
     start_time: Instant,
+    /// État du générateur pseudo-aléatoire (xorshift64*), graine fixe au démarrage.
+    rng: u64,
     depth: usize,
     /// Arguments de ligne de commande, index 0 = nom du programme (comme `arg_count`/`arg_str` natifs).
     cli_args: Vec<String>,
@@ -419,6 +421,7 @@ impl<'a> Vm<'a> {
             functions,
             fast,
             start_time: Instant::now(),
+            rng: 0x9E37_79B9_7F4A_7C15,
             depth: 0,
             cli_args,
             consts: program.consts.iter().collect(),
@@ -442,6 +445,16 @@ impl<'a> Vm<'a> {
         }
         self.globals = genv;
         self.call_fn("main", vec![])
+    }
+
+    /// Générateur pseudo-aléatoire xorshift64* (déterministe, état 64 bits jamais nul).
+    fn next_random(&mut self) -> u64 {
+        let mut x = self.rng;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
     fn call_fn(&mut self, name: &str, args: Vec<Value>) -> Result<Value, String> {
@@ -633,6 +646,126 @@ impl<'a> Vm<'a> {
             "str_from_code" => {
                 let c = (args.first().map(|v| v.as_i64()).unwrap_or(0) & 0xFF) as u8;
                 return Ok(Value::Str(String::from_utf8_lossy(&[c]).into_owned()));
+            }
+            // --- Stdlib etendue (lot 1, VM uniquement) ---
+            "path_join" => {
+                let a = str_arg(&args, 0);
+                let b = str_arg(&args, 1);
+                let joined = if b.starts_with('/') {
+                    b.to_string()
+                } else if b.is_empty() {
+                    a.trim_end_matches('/').to_string()
+                } else {
+                    let base = a.trim_end_matches('/');
+                    if base.is_empty() {
+                        if a.starts_with('/') {
+                            format!("/{}", b)
+                        } else {
+                            b.to_string()
+                        }
+                    } else {
+                        format!("{}/{}", base, b)
+                    }
+                };
+                return Ok(Value::Str(joined));
+            }
+            "path_basename" => {
+                let p = str_arg(&args, 0);
+                let t = p.trim_end_matches('/');
+                let base = match t.rfind('/') {
+                    Some(i) => &t[i + 1..],
+                    None => t,
+                };
+                return Ok(Value::Str(base.to_string()));
+            }
+            "path_dirname" => {
+                let p = str_arg(&args, 0);
+                let t = p.trim_end_matches('/');
+                if t.is_empty() {
+                    return Ok(Value::Str(if p.is_empty() {
+                        ".".to_string()
+                    } else {
+                        "/".to_string()
+                    }));
+                }
+                let dir = match t.rfind('/') {
+                    None => ".".to_string(),
+                    Some(0) => "/".to_string(),
+                    Some(i) => {
+                        let d = t[..i].trim_end_matches('/');
+                        if d.is_empty() {
+                            "/".to_string()
+                        } else {
+                            d.to_string()
+                        }
+                    }
+                };
+                return Ok(Value::Str(dir));
+            }
+            "path_ext" => {
+                let p = str_arg(&args, 0);
+                let t = p.trim_end_matches('/');
+                let base = match t.rfind('/') {
+                    Some(i) => &t[i + 1..],
+                    None => t,
+                };
+                let ext = match base.rfind('.') {
+                    Some(i) if i > 0 => &base[i + 1..],
+                    _ => "",
+                };
+                return Ok(Value::Str(ext.to_string()));
+            }
+            "random_seed" => {
+                let s = args.first().map(|v| v.as_i64()).unwrap_or(0) as u64;
+                let mut st = s ^ 0x9E37_79B9_7F4A_7C15;
+                if st == 0 {
+                    st = 0x2545_F491_4F6C_DD1D;
+                }
+                self.rng = st;
+                return Ok(Value::Unit);
+            }
+            "random_int" => {
+                let lo = args.first().map(|v| v.as_i64()).unwrap_or(0);
+                let hi = args.get(1).map(|v| v.as_i64()).unwrap_or(0);
+                if hi <= lo {
+                    return Ok(Value::Int(lo));
+                }
+                let range = (hi as i128 - lo as i128) as u128;
+                let r = self.next_random() as u128;
+                let off = ((r * range) >> 64) as i128;
+                return Ok(Value::Int((off + lo as i128) as i64));
+            }
+            "random_f64" => {
+                let r = self.next_random() >> 11;
+                return Ok(Value::Float((r as f64) * (1.0 / 9007199254740992.0)));
+            }
+            "unix_ms" => {
+                let ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                return Ok(Value::Int(ms));
+            }
+            "json_escape" => {
+                let s = str_arg(&args, 0);
+                let mut out = String::with_capacity(s.len());
+                for ch in s.chars() {
+                    match ch {
+                        '"' => out.push_str("\\\""),
+                        '\\' => out.push_str("\\\\"),
+                        '\n' => out.push_str("\\n"),
+                        '\r' => out.push_str("\\r"),
+                        '\t' => out.push_str("\\t"),
+                        c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                        c => out.push(c),
+                    }
+                }
+                return Ok(Value::Str(out));
+            }
+            "format_f64" => {
+                let x = str_arg_f64(&args, 0);
+                let d = args.get(1).map(|v| v.as_i64()).unwrap_or(2).clamp(0, 17) as usize;
+                return Ok(Value::Str(format!("{:.*}", d, x)));
             }
             // --- Win32 FFI / accès mémoire brut : natif uniquement ---
             // La VM n'a pas accès à Win32 : `win(...)` est un stub silencieux (retourne 0)

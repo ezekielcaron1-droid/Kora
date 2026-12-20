@@ -604,7 +604,8 @@ fn nom(param: Type, mut autre: Type) -> TypeRetour !io
 - **Effets** : une fonction est **pure par défaut**. Elle doit déclarer les effets qu'elle
   utilise, sinon erreur de compilation (`E0312`–`E0315`) :
   - `!io` (`E0312`) : `print`, `input`, `read_file`, `write_file`, `file_exists`,
-    `delete_file`, `env_get`, `arg_*`, `now_ms`, `clock_ms`, `sleep_ms`, `mem_*`… L'effet
+    `delete_file`, `env_get`, `arg_*`, `now_ms`, `clock_ms`, `sleep_ms`, `unix_ms`,
+    `random_int`, `random_f64`, `mem_*`… L'effet
     doit aussi être déclaré par toute fonction qui appelle une fonction `!io`.
   - `!alloc` (`E0313`), `!mut` (`E0314`) : reconnus par l'analyse d'effets.
   - `!ffi` (`E0315`) : requis pour `win(...)`, `mem_alloc`, `mem_load*`, `mem_store*`,
@@ -758,6 +759,38 @@ FFI Win32 (user32/gdi32/comdlg32) est réservée à Windows. `mem_alloc`, `mem_l
 `mem_store*`, `fn_addr` et `ptr_str` restent disponibles (allocation via `mmap`/`munmap`).
 La FFI C portable (`extern "C"`) fonctionne sur les deux cibles (PE32+ et ELF dynamique) :
 voir le § 5 terdecies.
+
+### 11.5 Stdlib étendue — lot 1 (VM uniquement)
+
+Ces builtins sont disponibles avec `kora run` ; le backend natif les **refuse explicitement** à
+la compilation (`Erreur backend natif x86-64: \`nom\` : non supporte par le backend natif
+(utilisez \`kora run\`)`), pour PE32+ comme pour ELF.
+
+| Builtin | Signature | Effet | Description |
+| :--- | :--- | :--- | :--- |
+| `path_join(a, b)` | `(str, str) → str` | — | joint `a` et `b` avec `/` ; `b` absolu (commence par `/`) → `b` ; séparateurs finaux de `a` retirés ; `b` vide → `a` sans séparateur final |
+| `path_basename(p)` | `str → str` | — | dernier composant (`"/a/b/"` → `"b"`, `"/"` → `""`) |
+| `path_dirname(p)` | `str → str` | — | dossier parent (`"a.txt"` → `"."`, `"/a"` → `"/"`, `"/a/b/"` → `"/a"`) |
+| `path_ext(p)` | `str → str` | — | extension sans le point (`"a.tar.gz"` → `"gz"` ; `".bashrc"` et `"noext"` → `""`) |
+| `random_seed(seed)` | `i64 → unit` | — | (ré)initialise le générateur : état = `seed ^ 0x9E3779B97F4A7C15`, jamais nul |
+| `random_int(lo, hi)` | `(i64, i64) → i64` | `!io` | entier dans `[lo, hi[` ; `hi <= lo` → `lo` |
+| `random_f64()` | `→ f64` | `!io` | flottant dans `[0, 1[` |
+| `unix_ms()` | `→ i64` | `!io` | millisecondes depuis l'époque Unix (horloge murale) |
+| `json_escape(s)` | `str → str` | — | échappe `"`, `\`, `\n`, `\r`, `\t` et les caractères `< 0x20` (`\uXXXX`), **sans** guillemets englobants |
+| `format_f64(x, decimals)` | `(f64, i64) → str` | — | `x` formaté avec `decimals` décimales (borné à `0..=17`), arrondi le plus proche |
+
+- **Générateur** : xorshift64\* (état 64 bits, multiplicateur `0x2545F4914F6CDD1D`), graine
+  initiale fixe `0x9E3779B97F4A7C15` (= état de `random_seed(0)`). Une exécution sans
+  `random_seed` est donc **déterministe** d'un lancement à l'autre ; `random_int` tire sans
+  biais par multiplication (`((r × plage) >> 64) + lo`).
+- **Effets** : `random_int`, `random_f64` et `unix_ms` exigent `!io` (`E0312`) ; chemins,
+  `json_escape`, `format_f64` et `random_seed` sont purs (utilisables dans une fonction sans
+  effet et dans une `const`).
+- `tests/test_stdlib.py` (stdlib seule, 41 cas) vérifie les sorties de `kora run` (séquence du
+  PRNG recalculée indépendamment en Python), le typage (`E0301`/`E0307`), les effets (`E0312`,
+  y compris dans `const`) et le refus natif (PE32+ et ELF).
+- Non fournis dans ce lot (voir ROADMAP.md) : `HashMap`/`HashSet`/`Queue`, analyse JSON, réseau,
+  équivalents natifs.
 
 ## 12. Sécurité à l'exécution (natif **et** VM, parité garantie)
 
@@ -955,6 +988,11 @@ symboles de debug au binaire natif. Sans le drapeau, la sortie est **strictement
   (ABI Win64) ; `snprintf`/`sprintf` absents d'`ucrtbase.dll` ; sous Linux, un extern rend
   l'ELF dynamique (voir § 5 terdecies).
   le reste du langage et des builtins est identique (voir § 13 bis).
+- **Stdlib étendue (lot 1)** : `path_join`, `path_basename`, `path_dirname`, `path_ext`,
+  `random_seed`, `random_int`, `random_f64`, `unix_ms`, `json_escape`, `format_f64` ne sont
+  disponibles qu'en VM (`kora run`) ; le backend natif les refuse par une erreur explicite
+  (PE32+ et ELF). `HashMap`/`HashSet`/`Queue`, analyse JSON et réseau ne sont pas encore
+  fournis (voir § 11.5 et ROADMAP.md).
 - La feuille de route (modules, Unicode `*W`, SIMD `f64`, `match`…) est dans
   [ROADMAP.md](../ROADMAP.md).
 - Sortie standard uniquement (pas de `stderr` dédié), entrée texte par `input()`.

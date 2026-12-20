@@ -70,6 +70,12 @@ jobs:
           python tests/test_debug.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Stdlib etendue (lot 1, VM)
+        shell: pwsh
+        run: |
+          python tests/test_stdlib.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Benchmarks Grand Slam + stress
         shell: pwsh
         run: |

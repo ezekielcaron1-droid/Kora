@@ -15,13 +15,16 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   `extern "C"`** (PE32+ via `ucrtbase.dll`, ELF dynamique `libc`/`libm` avec trampolines ABI
   Win64 → SysV) ; serveur **LSP** `kora lsp` (diagnostics, survol, complétion, formatage) ;
   **symboles de debug** `kora build -g|--debug` (table COFF pour PE32+, DWARF v4 + `.symtab`
-  pour ELF64, statique et dynamique). Voir CHANGELOG.md.
+  pour ELF64, statique et dynamique) ; **stdlib étendue, lot 1** (VM uniquement, refus natif
+  explicite : chemins `path_join`/`path_basename`/`path_dirname`/`path_ext`, hasard
+  `random_seed`/`random_int`/`random_f64`, `unix_ms`, `json_escape`, `format_f64`). Voir
+  CHANGELOG.md.
 - **Restant à faire (listes v0.4.0)** : bytecode VM/JIT complet ; natif : accès de champs
   hors motif, enums/`match`, génériques, structures, tuples, slices, closures, `defer`,
-  destructuration et interpolation ; stdlib : hash map, set, formatage
-  `"{x}"`, random ; réduction de la taille ELF ; SIMD/vectorisation réelle ; allocation de
-  registres avancée ; packaging Linux/scoop/winget ; auto-hébergement ; macOS (Mach-O) et
-  ARM64.
+  destructuration, interpolation et équivalents natifs de la stdlib étendue ; stdlib : hash
+  map, set, queues, analyse JSON, réseau ; réduction de la taille ELF ; SIMD/vectorisation
+  réelle ; allocation de registres avancée ; packaging Linux/scoop/winget ; auto-hébergement ;
+  macOS (Mach-O) et ARM64.
 
 - **v0.3.0 (durcissement, liste de corrections v0.2.0)** : compteur de profondeur d'appel
   natif (panic rc 101 à 10 000 appels, parité VM) ; littéral `-9223372036854775808`
