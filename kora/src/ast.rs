@@ -192,6 +192,11 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+    Destructure {
+        names: Vec<(String, bool)>,
+        value: Expr,
+        span: Span,
+    },
     Assign {
         target: AssignTarget,
         op: AssignOp,

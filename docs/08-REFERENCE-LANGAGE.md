@@ -399,6 +399,38 @@ fn main() !io
 - Limite : pas de `const` dans un bloc `mod` ni d'export de constante entre fichiers via
   `import` (les constantes importees sont connues, mais un doublon de nom est refuse).
 
+## 5 undecies. Destructuration de tuples
+
+```kora
+fn divmod(a: i64, b: i64) -> (i64, i64)
+    return (a / b, a % b)
+
+fn main() !io
+    let (q, r) = divmod(17, 5)      # q = 3, r = 2
+    let (x, mut y) = (1, 2)         # seul `y` est reassignable
+    y = y + 10                      # x = 1, y = 12 (x = ... serait refuse : E0201)
+    let (mut a, mut b) = (3, 4)     # plusieurs variables mutables
+    a = a * b                       # a = 12
+    b = b + 1                       # b = 5
+    print(q + r + x + y + a + b)    # 35
+```
+
+- `let (a, b) = valeur` decompose un **tuple** en variables locales, dans l'ordre des
+  elements. Chaque nom peut etre precede de `mut` pour etre reassignable (`let (a, mut b) =
+  (1, 2)`) ; sans `mut`, la variable est immuable (`E0201` en cas d'affectation).
+- La valeur peut etre un litteral `(1, 2)`, un appel de fonction retournant un tuple, une
+  variable ou un parametre de type tuple `(T0, T1)`. Les elements sont **copies** (les
+  valeurs partagees comme les structures et les slices restent partagees par reference).
+- Verificateur : `E0221` si la valeur n'est pas un tuple ou si le nombre de variables
+  differe de la taille du tuple (le message indique les deux nombres) ; `E0202` pour une
+  variable inconnue dans la valeur ; les variables sont ensuite connues avec le type de leur
+  element (accès `q + 1`, passage en argument, etc.).
+- `kora fmt` restitue `let (a, mut b) = ...` ; la sortie reste executable.
+- **Backend natif** : refus explicite (`destructuration let (a, b) = ... : non supporte par
+  le backend natif (utilisez kora run)`), comme les tuples. Limites : pas de motif imbrique
+  (`let (a, (b, c)) = ...` est refuse au parsing), pas de `let (a, b) = ...` comme cible
+  d'affectation (`(a, b) = ...`), pas de `for (a, b) in ...`.
+
 ## 5 bis. Enums, `match`, `Option` et `Result`
 
 ```kora

@@ -540,6 +540,41 @@ impl Parser {
                 } else {
                     false
                 };
+                if matches!(self.peek_kind(), TokenKind::LParen) {
+                    // Destructuration de tuple : `let (a, b) = valeur`, `let (a, mut b) = valeur`.
+                    self.advance();
+                    let mut names: Vec<(String, bool)> = Vec::new();
+                    while !matches!(self.peek_kind(), TokenKind::RParen | TokenKind::Eof) {
+                        let p_mut = if matches!(self.peek_kind(), TokenKind::Mut) {
+                            self.advance();
+                            true
+                        } else {
+                            false
+                        };
+                        let (pname, _) = self.expect_ident("nom de variable")?;
+                        names.push((pname, p_mut));
+                        if matches!(self.peek_kind(), TokenKind::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(&TokenKind::RParen, "`)`")?;
+                    if names.is_empty() {
+                        return Err(ParseError {
+                            message: "Destructuration vide : `let ()` n'est pas autorise".to_string(),
+                            span: kw.span,
+                        });
+                    }
+                    self.expect(&TokenKind::Eq, "`=`")?;
+                    let value = self.parse_expr()?;
+                    self.skip_newlines();
+                    return Ok(Stmt::Destructure {
+                        names,
+                        value,
+                        span: kw.span,
+                    });
+                }
                 let (name, _) = self.expect_ident("nom de variable")?;
                 let ty = if matches!(self.peek_kind(), TokenKind::Colon) {
                     self.advance();

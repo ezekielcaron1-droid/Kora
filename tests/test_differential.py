@@ -115,6 +115,11 @@ NATIVE_UNSUPPORTED = [
         'const PI: f64 = 3.5\nconst N = 5\n\nfn area(r: f64) -> f64\n    return PI * r * r\n\nfn main() !io\n    print(area(2.0))\n    print(N)\n',
         "14.000000\n5",
     ),
+    (
+        "native_rejects_destructure",
+        'fn divmod(a: i64, b: i64) -> (i64, i64)\n    return (a / b, a % b)\n\nfn main() !io\n    let (q, r) = divmod(17, 5)\n    print(q)\n    print(r)\n    let (x, mut y) = (1, 2)\n    y = y + 10\n    print(x + y)\n    let (mut a, mut b) = (3, 4)\n    a = a * b\n    print(a)\n',
+        "3\n2\n13\n12",
+    ),
 ]
 
 # Arguments CLI par fichier du depot (en plus du chemin du programme)

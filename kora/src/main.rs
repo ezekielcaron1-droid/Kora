@@ -66,6 +66,7 @@ fn explain_code(code: &str) -> Option<&'static str> {
         "E0314" => "E0314 — Effet `!mut` manquant.\n  La fonction modifie un état (variable globale ou paramètre) sans déclarer `!mut`.",
         "E0315" => "E0315 — Effet `!ffi` manquant.\n  `win(...)`, `mem_alloc`, `mem_load*`, `mem_store*`, `fn_addr` et `ptr_str` exigent `!ffi`\n  dans la signature de la fonction appelante : `fn main() !io !ffi`.",
         "E0220" => "E0220 - Élément privé utilisé hors de son module.\n  Un élément `mod.item` sans `pub` n'est accessible que depuis l'intérieur du module `mod`.",
+        "E0221" => "E0221 - Destructuration invalide.\n  `let (a, b) = valeur` attend un tuple de meme taille que le nombre de variables ;\n  un `mut` peut preciser les variables reassignables (`let (a, mut b) = t`).",
         "E0219" => "E0219 - Slice impossible sur ce type.\n  Seuls les `vec[T]` et les slices `slice[T]` se découpent avec `v[a..b]`.",
         "E0218" => "E0218 - Accès à un élément de tuple invalide.\n  Sur un tuple `(T0, T1, ...)`, seuls les indices `.0` à `.len - 1` existent (pas de nom de champ).",
         "E0216" => "E0216 - Type inconnu dans un littéral de structure.\n  Le nom utilisé dans `Nom { champ: valeur }` ne correspond à aucun `type Nom` déclaré.",

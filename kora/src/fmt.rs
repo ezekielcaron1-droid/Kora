@@ -189,6 +189,13 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
             }
             out.push_str(&format!(" = {}\n", fmt_expr(value)));
         }
+        Stmt::Destructure { names, value, .. } => {
+            let ns: Vec<String> = names
+                .iter()
+                .map(|(n, m)| if *m { format!("mut {}", n) } else { n.clone() })
+                .collect();
+            out.push_str(&format!("{}let ({}) = {}\n", pad, ns.join(", "), fmt_expr(value)));
+        }
         Stmt::Assign {
             target, op, value, ..
         } => {

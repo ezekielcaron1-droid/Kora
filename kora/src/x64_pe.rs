@@ -4747,6 +4747,11 @@ impl<'a> Codegen<'a> {
                     "`defer` : non supporte par le backend natif (utilisez `kora run`)".to_string(),
                 );
             }
+            Stmt::Destructure { .. } => {
+                return Err(
+                    "destructuration `let (a, b) = ...` : non supporte par le backend natif (utilisez `kora run`)".to_string(),
+                );
+            }
             Stmt::Region { body, .. } => {
                 // `region`: buffers allocated inside the block are released when the block ends.
                 // (A `return`/`break`/`continue` leaving the region skips this free; the function
@@ -7442,6 +7447,9 @@ fn collect_var_stats_depth(
             }
             Stmt::Defer { body, .. } => {
                 collect_var_stats_depth(body, refs, decls, weight);
+            }
+            Stmt::Destructure { value, .. } => {
+                collect_expr_var_refs(value, refs, weight);
             }
             Stmt::Return { value, .. } => {
                 if let Some(e) = value {

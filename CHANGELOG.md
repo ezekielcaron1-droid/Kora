@@ -159,6 +159,15 @@ dans ROADMAP.md.
   constante refusée explicitement (`backend natif`). Cas différentiels `const_int` et
   `native_rejects_const_float`.
 
+### Destructuration de tuples (VM ; rejet natif explicite)
+- `let (a, b) = valeur` (littéral, appel de fonction, variable ou paramètre de type tuple),
+  `mut` par variable (`let (a, mut b) = (1, 2)`), immuabilité par défaut (`E0201`).
+- Nouveau code `E0221` (valeur non tuple ou nombre de variables différent de la taille du
+  tuple), ajouté à `kora explain`.
+- `kora fmt` restitue `let (a, mut b) = ...`.
+- Backend natif : refus explicite (`backend natif`) ; cas différentiel
+  `native_rejects_destructure`. Limites : pas de motif imbriqué ni d'affectation `(a, b) =`.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.

@@ -856,6 +856,63 @@ impl<'a> FnCtx<'a> {
                 }
                 env.insert(name.clone(), (final_ty, *is_mut));
             }
+            Stmt::Destructure { names, value, span } => {
+                let vt = self.check_expr(value, env);
+                let mut bind = |n: &str, m: bool, env: &mut HashMap<String, (Type, bool)>| {
+                    env.insert(n.to_string(), (Type::Unknown, m));
+                };
+                match &vt {
+                    Type::Tuple(tys) if tys.len() == names.len() => {
+                        for ((n, is_mut), t) in names.iter().zip(tys.iter()) {
+                            env.insert(n.clone(), (t.clone(), *is_mut));
+                        }
+                    }
+                    Type::Tuple(tys) => {
+                        self.diagnostics.push(Diagnostic {
+                            code: "E0221",
+                            severity: "error",
+                            span: *span,
+                            message: format!(
+                                "Destructuration : {} variable(s) pour un tuple de {} element(s)",
+                                names.len(),
+                                tys.len()
+                            ),
+                            hint: Some(
+                                "Adaptez le nombre de variables a la taille du tuple.".to_string(),
+                            ),
+                            patch_line: None,
+                            patch_with: None,
+                        });
+                        for (n, m) in names {
+                            bind(n, *m, env);
+                        }
+                    }
+                    Type::Unknown => {
+                        for (n, m) in names {
+                            bind(n, *m, env);
+                        }
+                    }
+                    other => {
+                        self.diagnostics.push(Diagnostic {
+                            code: "E0221",
+                            severity: "error",
+                            span: *span,
+                            message: format!(
+                                "Destructuration : la valeur de type `{}` n'est pas un tuple",
+                                other.to_kora()
+                            ),
+                            hint: Some(
+                                "`let (a, b) = ...` attend un tuple `(T0, T1)`.".to_string(),
+                            ),
+                            patch_line: None,
+                            patch_with: None,
+                        });
+                        for (n, m) in names {
+                            bind(n, *m, env);
+                        }
+                    }
+                }
+            }
             Stmt::Assign {
                 target,
                 value,
@@ -1918,6 +1975,7 @@ fn stmt_has_io(stmt: &Stmt) -> bool {
     match stmt {
         Stmt::Expr { expr, .. } => expr_has_io(expr),
         Stmt::Let { value, .. } | Stmt::Assign { value, .. } => expr_has_io(value),
+        Stmt::Destructure { value, .. } => expr_has_io(value),
         Stmt::If {
             cond,
             then_body,

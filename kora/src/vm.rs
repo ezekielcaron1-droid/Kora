@@ -741,6 +741,29 @@ impl<'a> Vm<'a> {
                 env.insert(name.clone(), v);
                 Ok(Flow::None)
             }
+            Stmt::Destructure { names, value, .. } => {
+                let v = self.eval_expr(value, env)?;
+                match v {
+                    Value::Tuple(elems) => {
+                        let elems = elems.borrow();
+                        if elems.len() != names.len() {
+                            return Err(panic_err(&format!(
+                                "destructuration : {} variable(s) pour un tuple de {} element(s)",
+                                names.len(),
+                                elems.len()
+                            )));
+                        }
+                        for ((n, _), ev) in names.iter().zip(elems.iter()) {
+                            env.insert(n.clone(), ev.clone());
+                        }
+                        Ok(Flow::None)
+                    }
+                    other => Err(panic_err(&format!(
+                        "destructuration : valeur non tuple ({})",
+                        other.to_display()
+                    ))),
+                }
+            }
             Stmt::Assign {
                 target, op, value, ..
             } => {
