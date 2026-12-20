@@ -22,6 +22,7 @@ pub enum Type {
     Named(String),
     Table(String),
     Array(Box<Type>),
+    Tuple(Vec<Type>),
     Unknown,
 }
 
@@ -37,6 +38,14 @@ impl Type {
             Type::Named(n) => n.clone(),
             Type::Table(n) => format!("table[{}]", n),
             Type::Array(inner) => format!("vec[{}]", inner.to_kora()),
+            Type::Tuple(elems) => {
+                let parts: Vec<String> = elems.iter().map(|t| t.to_kora()).collect();
+                if parts.len() == 1 {
+                    format!("({},)", parts[0])
+                } else {
+                    format!("({})", parts.join(", "))
+                }
+            }
             Type::Unknown => "?".to_string(),
         }
     }
@@ -259,6 +268,10 @@ pub enum Expr {
         field: String,
         span: Span,
     },
+    Tuple {
+        elems: Vec<Expr>,
+        span: Span,
+    },
     StructLit {
         struct_name: String,
         fields: Vec<(String, Expr, Span)>,
@@ -301,6 +314,7 @@ impl Expr {
             | Expr::EnumCtor { span: s, .. }
             | Expr::Field { span: s, .. }
             | Expr::StructLit { span: s, .. }
+            | Expr::Tuple { span: s, .. }
             | Expr::Index { span: s, .. }
             | Expr::Cast { span: s, .. }
             | Expr::TableNew { span: s, .. }

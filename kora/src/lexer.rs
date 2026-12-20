@@ -462,6 +462,9 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
                 c if c.is_ascii_digit() => {
                     let start = byte_idx;
                     let mut is_float = false;
+                    // `t.0.1` (champ de tuple encha?n?) : apr?s un `.`, le point suivant
+                    // s?pare deux champs et ne fait pas partie d'un flottant.
+                    let after_dot = matches!(tokens.last().map(|t| &t.kind), Some(TokenKind::Dot));
                     // Alternate integer bases: 0x..., 0b..., 0o...
                     let mut radix: u32 = 10;
                     let mut base_prefix = false;
@@ -507,7 +510,7 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
                                 if matches!(look.peek(), Some(&(_, '.'))) {
                                     break;
                                 }
-                                if is_float {
+                                if is_float || after_dot {
                                     break;
                                 }
                                 is_float = true;

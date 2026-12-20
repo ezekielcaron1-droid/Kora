@@ -805,6 +805,25 @@ impl<'a> FnCtx<'a> {
                         let mut cur_ty = env.get(obj).map(|(t, _)| t.clone());
                         for seg in path.iter() {
                             let next = match &cur_ty {
+                                Some(Type::Tuple(elem_tys)) => match seg.parse::<usize>() {
+                                    Ok(idx) if idx < elem_tys.len() => Some(elem_tys[idx].clone()),
+                                    _ => {
+                                        self.diagnostics.push(Diagnostic {
+                                            code: "E0218",
+                                            severity: "error",
+                                            span: *span,
+                                            message: format!(
+                                                "Accès `.{}` invalide sur un tuple de {} élément(s)",
+                                                seg,
+                                                elem_tys.len()
+                                            ),
+                                            hint: Some("Indice de tuple entre 0 et len - 1.".to_string()),
+                                            patch_line: None,
+                                            patch_with: None,
+                                        });
+                                        None
+                                    }
+                                },
                                 Some(Type::Named(sname)) => match self.structs.get(sname) {
                                     Some(sdef) => match sdef.fields.iter().find(|f| &f.name == seg) {
                                         Some(fd) => Some(fd.ty.clone()),
@@ -1433,6 +1452,13 @@ impl<'a> FnCtx<'a> {
                     }
                 }
             }
+            Expr::Tuple { elems, .. } => {
+                let mut tys = Vec::new();
+                for e in elems {
+                    tys.push(self.check_expr(e, env));
+                }
+                Type::Tuple(tys)
+            }
             Expr::StructLit { struct_name, fields, span } => {
                 let sfields: Option<Vec<(String, Type)>> = self
                     .structs
@@ -1522,6 +1548,27 @@ impl<'a> FnCtx<'a> {
                 let ot = self.check_expr(obj, env);
                 match ot {
                     Type::Table(_) | Type::Array(_) if field == "len" => Type::I64,
+                    Type::Tuple(elem_tys) => {
+                        match field.parse::<usize>() {
+                            Ok(idx) if idx < elem_tys.len() => return elem_tys[idx].clone(),
+                            _ => {
+                                self.diagnostics.push(Diagnostic {
+                                    code: "E0218",
+                                    severity: "error",
+                                    span: *span,
+                                    message: format!(
+                                        "Accès `.{}` invalide sur un tuple de {} élément(s)",
+                                        field,
+                                        elem_tys.len()
+                                    ),
+                                    hint: Some("Indice de tuple entre 0 et len - 1.".to_string()),
+                                    patch_line: None,
+                                    patch_with: None,
+                                });
+                            }
+                        }
+                        Type::Unknown
+                    }
                     Type::Named(sname) => {
                         if let Some(sdef) = self.structs.get(&sname) {
                             if let Some(fd) = sdef.fields.iter().find(|f| &f.name == field) {
@@ -1679,6 +1726,7 @@ fn expr_has_io(expr: &Expr) -> bool {
         Expr::Cast { expr, .. } => expr_has_io(expr),
         Expr::EnumCtor { args, .. } => args.iter().any(expr_has_io),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, v, _)| expr_has_io(v)),
+        Expr::Tuple { elems, .. } => elems.iter().any(expr_has_io),
         Expr::Field { obj, .. } => expr_has_io(obj),
         Expr::Index { obj, index, .. } => expr_has_io(obj) || expr_has_io(index),
         Expr::TableNew { count, .. } => expr_has_io(count),

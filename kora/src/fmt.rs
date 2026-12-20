@@ -233,6 +233,14 @@ fn fmt_expr(expr: &Expr) -> String {
                 .collect();
             format!("{} {{ {} }}", struct_name, parts.join(", "))
         }
+        Expr::Tuple { elems, .. } => {
+            let parts: Vec<String> = elems.iter().map(fmt_expr).collect();
+            if parts.len() == 1 {
+                format!("({},)", parts[0])
+            } else {
+                format!("({})", parts.join(", "))
+            }
+        }
         Expr::Field { obj, field, .. } => format!("{}.{}", fmt_expr(obj), field),
         Expr::Index { obj, index, .. } => format!("{}[{}]", fmt_expr(obj), fmt_expr(index)),
         Expr::Cast { expr, ty, .. } => format!("{} as {}", fmt_expr(expr), ty.to_kora()),

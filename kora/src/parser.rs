@@ -188,6 +188,20 @@ impl Parser {
 
     fn parse_type(&mut self) -> Result<Type, ParseError> {
         match self.peek_kind().clone() {
+            TokenKind::LParen => {
+                self.advance();
+                let mut elems = Vec::new();
+                while !matches!(self.peek_kind(), TokenKind::RParen | TokenKind::Eof) {
+                    elems.push(self.parse_type()?);
+                    if matches!(self.peek_kind(), TokenKind::Comma) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&TokenKind::RParen, "`)`")?;
+                Ok(Type::Tuple(elems))
+            }
             TokenKind::Table => {
                 self.advance();
                 self.expect(&TokenKind::LBracket, "`[`")?;
@@ -544,7 +558,10 @@ impl Parser {
                 let mut chain_len = 0usize;
                 loop {
                     if matches!(self.peek_at(1 + chain_len * 2), TokenKind::Dot)
-                        && matches!(self.peek_at(2 + chain_len * 2), TokenKind::Ident(_))
+                        && matches!(
+                            self.peek_at(2 + chain_len * 2),
+                            TokenKind::Ident(_) | TokenKind::Int(_)
+                        )
                     {
                         chain_len += 1;
                     } else {
@@ -556,7 +573,13 @@ impl Parser {
                     let mut path = Vec::new();
                     for _ in 0..chain_len {
                         self.advance(); // '.'
-                        let (field, _) = self.expect_ident("champ")?;
+                        let field = match self.peek_kind().clone() {
+                            TokenKind::Int(n) => {
+                                self.advance();
+                                n.to_string()
+                            }
+                            _ => self.expect_ident("champ")?.0,
+                        };
                         path.push(field);
                     }
                     let op = self.consume_assign_op()?;
@@ -854,14 +877,27 @@ impl Parser {
             match self.peek_kind() {
                 TokenKind::Dot => {
                     self.advance();
-                    let (field, span) = self.expect_ident("nom de champ")?;
-                    let enum_name = match &expr {
-                        Expr::Var(n, _)
-                            if n.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false) =>
-                        {
-                            Some(n.clone())
+                    let (field, span, from_ident) = match self.peek_kind().clone() {
+                        TokenKind::Int(n) => {
+                            let tok = self.advance();
+                            (n.to_string(), tok.span, false)
                         }
-                        _ => None,
+                        _ => {
+                            let (f, sp) = self.expect_ident("nom de champ")?;
+                            (f, sp, true)
+                        }
+                    };
+                    let enum_name = if from_ident {
+                        match &expr {
+                            Expr::Var(n, _)
+                                if n.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false) =>
+                            {
+                                Some(n.clone())
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
                     };
                     if let Some(enum_name) = enum_name {
                         let mut args = Vec::new();
@@ -925,10 +961,23 @@ impl Parser {
                 Ok(Expr::Str(s, tok.span))
             }
             TokenKind::LParen => {
-                self.advance();
-                let inner = self.parse_expr()?;
-                self.expect(&TokenKind::RParen, "`)`")?;
-                Ok(inner)
+                let tok = self.advance();
+                let first = self.parse_expr()?;
+                if matches!(self.peek_kind(), TokenKind::Comma) {
+                    let mut elems = vec![first];
+                    while matches!(self.peek_kind(), TokenKind::Comma) {
+                        self.advance();
+                        if matches!(self.peek_kind(), TokenKind::RParen) {
+                            break;
+                        }
+                        elems.push(self.parse_expr()?);
+                    }
+                    self.expect(&TokenKind::RParen, "`)`")?;
+                    Ok(Expr::Tuple { elems, span: tok.span })
+                } else {
+                    self.expect(&TokenKind::RParen, "`)`")?;
+                    Ok(first)
+                }
             }
             TokenKind::Table => {
                 let kw = self.advance();

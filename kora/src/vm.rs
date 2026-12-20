@@ -37,6 +37,7 @@ pub enum Value {
         variant: String,
         fields: Vec<Value>,
     },
+    Tuple(Rc<RefCell<Vec<Value>>>),
     Struct {
         type_name: String,
         fields: std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>>,
@@ -98,6 +99,15 @@ impl Value {
                 } else {
                     let parts: Vec<String> = fields.iter().map(Value::to_display).collect();
                     format!("{}.{}({})", enum_name, variant, parts.join(", "))
+                }
+            }
+            Value::Tuple(elems) => {
+                let b = elems.borrow();
+                let parts: Vec<String> = b.iter().map(Value::to_display).collect();
+                if parts.len() == 1 {
+                    format!("({},)", parts[0])
+                } else {
+                    format!("({})", parts.join(", "))
                 }
             }
             Value::Struct { type_name, fields } => {
@@ -690,6 +700,14 @@ impl<'a> Vm<'a> {
                                     col[index] = new_v.as_f64();
                                 }
                             }
+                            Some(Value::Tuple(elems)) if path.len() == 1 => {
+                                let idx: usize = path[0].parse().unwrap_or(usize::MAX);
+                                let mut b = elems.borrow_mut();
+                                if idx < b.len() {
+                                    let cur = b[idx].clone();
+                                    b[idx] = apply_assign_op(cur, *op, rhs)?;
+                                }
+                            }
                             Some(Value::Struct { fields, .. }) if !path.is_empty() => {
                                 let mut cur = Some(fields);
                                 for seg in &path[..path.len() - 1] {
@@ -971,6 +989,13 @@ impl<'a> Vm<'a> {
                     fields,
                 })
             }
+            Expr::Tuple { elems, .. } => {
+                let mut vals = Vec::with_capacity(elems.len());
+                for e in elems {
+                    vals.push(self.eval_expr(e, env)?);
+                }
+                Ok(Value::Tuple(std::rc::Rc::new(std::cell::RefCell::new(vals))))
+            }
             Expr::StructLit { struct_name, fields, span: _ } => {
                 let mut provided: Vec<(String, Value)> = Vec::new();
                 for (fname, fexpr, _) in fields {
@@ -998,6 +1023,11 @@ impl<'a> Vm<'a> {
             Expr::Field { obj, field, .. } => {
                 let o = self.eval_expr(obj, env)?;
                 match o {
+                    Value::Tuple(elems) => {
+                        let idx: usize = field.parse().unwrap_or(usize::MAX);
+                        let b = elems.borrow();
+                        Ok(if idx < b.len() { b[idx].clone() } else { Value::Unit })
+                    }
                     Value::Struct { fields, .. } => Ok(fields
                         .borrow()
                         .iter()

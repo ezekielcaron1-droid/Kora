@@ -82,6 +82,11 @@ NATIVE_UNSUPPORTED = [
         'type Point\n    x: i64\n    y: i64\nfn sum(p: Point) -> i64\n    return p.x + p.y\nfn main() !io\n    let mut p = Point { y: 4, x: 3 }\n    p.x = 10\n    p.y += 5\n    print(p.x)\n    print(sum(p))\n    print(p.y)\n',
         "10\n19\n9",
     ),
+    (
+        "native_rejects_tuple",
+        'fn divmod(a: i64, b: i64) -> (i64, i64)\n    return (a / b, a % b)\nfn main() !io\n    let t = (10, 20, "x")\n    print(t.0)\n    print(t.2)\n    let d = divmod(17, 5)\n    print(d.0)\n    print(d.1)\n    let mut p = (1, 2)\n    p.0 = 5\n    p.1 += 3\n    print(p.0 + p.1)\n    print(p)\n    let nested = ((1, 2), 3)\n    print(nested.0.1)\n',
+        "10\nx\n3\n2\n10\n(5, 5)\n2",
+    ),
 ]
 
 # Arguments CLI par fichier du depot (en plus du chemin du programme)

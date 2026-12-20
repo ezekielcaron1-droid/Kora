@@ -77,6 +77,19 @@ dans ROADMAP.md.
 - Backend natif : refus explicite (`backend natif`) pour les littéraux et accès/mutation de
   champs de structures ; cas différentiel `native_rejects_struct_lit`.
 
+### Tuples (VM ; rejet natif explicite)
+- Littéraux `(a, b, ...)` et tuple à un élément `(a,)` ; type tuple `(T0, T1, ...)` dans les
+  annotations, paramètres et retours de fonction (`fn divmod(...) -> (i64, i64)`).
+- Accès `t.0`, `t.1`, ... et chaînage `nested.0.1` ; mutation `p.0 = 5`, `p.1 += 3` sur une
+  variable `mut` ; tuples partagés par référence en VM (`Value::Tuple(Rc<RefCell<Vec>>)`) ;
+  affichage `(5, 5)`.
+- Lexer : après un `.`, le point suivant ne fait plus partie d'un flottant (`t.0.1` donne
+  `Dot Int Dot Int`), les flottants `1.5` / `2.0e2` restent inchangés.
+- Vérificateur : `E0218` accès `.N` invalide sur un tuple, `E0303`/`E0306` pour un type
+  d'élément ou de retour incompatible ; `E0218` ajouté à `kora explain`.
+- `kora fmt` restitue `(a, b)`, `(a,)` et les types tuples.
+- Backend natif : refus explicite (`backend natif`) ; cas différentiel `native_rejects_tuple`.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.

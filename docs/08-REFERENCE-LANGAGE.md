@@ -122,6 +122,41 @@ fn main() !io
 - Limites : pas de méthodes sur les structures, pas de `match` sur une structure, pas de
   comparaison structurelle `==` entre structures.
 
+## 5 quinquies. Tuples
+
+```kora
+fn divmod(a: i64, b: i64) -> (i64, i64)
+    return (a / b, a % b)
+
+fn main() !io
+    let t = (10, 20, "x")          # tuple hétérogène
+    print(t.0)                      # accès par indice .0, .1, ...
+    let d = divmod(17, 5)
+    print(d.0)                      # 3
+    let mut p: (i64, i64) = (1, 2)
+    p.0 = 5                         # mutation d'un élément
+    p.1 += 3
+    let nested = ((1, 2), 3)
+    print(nested.0.1)               # 2
+    let single = (7,)               # tuple à un élément (virgule obligatoire)
+```
+
+- Littéral `(a, b, ...)` ; un tuple à un élément s'écrit `(a,)` (la virgule évite la
+  confusion avec les parenthèses de groupement).
+- Type tuple `(T0, T1, ...)` utilisable dans les annotations `let x: (i64, str)`,
+  les paramètres et les types de retour.
+- Accès par indice `t.0`, `t.1`, ... ; imbrication `nested.0.1` ; mutation
+  `p.0 = 5`, `p.1 += 3` sur une variable `mut`. Les tuples sont **partagés par référence**
+  en VM (`Rc<RefCell>`) comme les structures.
+- Affichage : `print(p)` donne `(5, 5)`.
+- Le lexer ne prend plus le point d'un accès `t.0.1` pour un flottant (les flottants
+  `1.5`, `2.0e2` restent inchangés).
+- Erreur : `E0218` accès `.N` invalide sur un tuple (indice hors bornes ou champ nommé) ;
+  `E0303` / `E0306` pour un type d'élément ou de retour incompatible.
+- **Backend natif** : les tuples sont refusés explicitement (`tuple (a, b) : non supporté
+  par le backend natif (utilisez kora run)`). Limites : pas de destructuration
+  `let (a, b) = ...`, pas de comparaison `==` entre tuples.
+
 ## 5 bis. Enums, `match`, `Option` et `Result`
 
 ```kora

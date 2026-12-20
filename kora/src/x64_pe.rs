@@ -6089,6 +6089,11 @@ impl<'a> Codegen<'a> {
                     enum_name
                 ));
             }
+            Expr::Tuple { .. } => {
+                return Err(
+                    "tuple `(a, b)` : non supporté par le backend natif (utilisez `kora run`)".to_string(),
+                );
+            }
             Expr::StructLit { struct_name, .. } => {
                 return Err(format!(
                     "littéral de structure `{}` : non supporté par le backend natif (utilisez `kora run`)",
