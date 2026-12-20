@@ -40,11 +40,23 @@ jobs:
           .\scripts\package.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Verifier les notes de release
+        shell: pwsh
+        run: |
+          $notes = ".github/release-notes/${{ github.ref_name }}.md"
+          if (-not (Test-Path $notes)) {
+            Write-Host "Fichier de notes manquant : $notes" -ForegroundColor Red
+            Write-Host "Creez .github/release-notes/${{ github.ref_name }}.md avant de pousser le tag."
+            exit 1
+          }
+
       - name: Creer la release GitHub
         uses: softprops/action-gh-release@v2
         with:
+          name: "Kora ${{ github.ref_name }}"
+          body_path: .github/release-notes/${{ github.ref_name }}.md
           files: |
             release/*.zip
             release/*.sha256
             bin/kora.exe
-          generate_release_notes: true
+          make_latest: true

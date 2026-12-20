@@ -76,6 +76,22 @@ et le sous-système PE (CUI → GUI) suivent automatiquement.
 - `docs/08-REFERENCE-LANGAGE.md` / `CHANGELOG.md` mis à jour si le langage ou la CLI change.
 - Un binaire console simple garde sa taille (`hello` = 2 048 octets).
 
+## Publier une version
+
+1. Mettre à jour `CHANGELOG.md` et la version dans `kora/Cargo.toml`.
+2. Rédiger les notes dans `.github/release-notes/v<version>.md` (titre, points clés, contenu
+   de l'archive, démarrage rapide). Ce fichier devient le texte de la release GitHub.
+3. Commiter, puis pousser le tag :
+
+```powershell
+git tag -a v0.2.0 -m "Kora v0.2.0"
+git push origin v0.2.0
+```
+
+Le workflow `.github/workflows/release.yml` reconstruit le compilateur, lance les tests,
+fabrique l'archive (`scripts\package.ps1`) et publie la release avec le zip, son `.sha256`
+et `bin/kora.exe`. Le nom affiché est `Kora v<version>`.
+
 ## Signaler un bug
 
 Ouvrez une issue sur https://github.com/ezekielcaron1-droid/Kora/issues avec :
