@@ -134,6 +134,17 @@ dans ROADMAP.md.
 - Backend natif : refus explicite (`backend natif`) ; cas différentiel
   `native_rejects_closure`.
 
+### `defer` (VM ; rejet natif explicite)
+- `defer instruction` ou `defer` + bloc indenté : enregistré quand il est rencontré, exécuté
+  à la sortie du bloc (fonction, `if`, `while`, `for`, `match`, `region`) en ordre inverse
+  (LIFO), y compris sur `return`/`break`/`continue` et sur erreur d'exécution (panic) ; un
+  `defer` placé après un `return` ne s'exécute pas.
+- Corps vérifié par le sémantique (variable inconnue `E0202`) ; un `print` dans un `defer`
+  compte comme effet `!io` (`E0312` sinon).
+- `kora fmt` conserve `defer instruction` sur une ligne et reformate les blocs ; sortie
+  ré-exécutable.
+- Backend natif : refus explicite (`backend natif`) ; cas différentiel `native_rejects_defer`.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.

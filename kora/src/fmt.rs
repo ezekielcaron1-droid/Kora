@@ -261,6 +261,28 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
                 }
             }
         }
+        Stmt::Defer { body, .. } => {
+            let simple = body.len() == 1
+                && matches!(
+                    &body[0],
+                    Stmt::Let { .. }
+                        | Stmt::Assign { .. }
+                        | Stmt::Expr { .. }
+                        | Stmt::Return { .. }
+                        | Stmt::Break(_)
+                        | Stmt::Continue(_)
+                );
+            if simple {
+                let mut one = String::new();
+                fmt_stmt(&body[0], 0, &mut one);
+                out.push_str(&format!("{}defer {}\n", pad, one.trim_end()));
+            } else {
+                out.push_str(&format!("{}defer\n", pad));
+                for s in body {
+                    fmt_stmt(s, indent + 1, out);
+                }
+            }
+        }
         Stmt::Region { name, body, .. } => {
             out.push_str(&format!("{}region {}\n", pad, name));
             for s in body {

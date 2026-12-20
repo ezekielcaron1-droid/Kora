@@ -301,6 +301,49 @@ fn main() !io
   multi-lignes), pas de récursion de closure, pas de mutation des variables capturées,
   pas de contrôle statique des types d'arguments.
 
+## 5 nonies. `defer`
+
+```kora
+fn greet() -> i64 !io
+    defer print("fin 1")
+    defer print("fin 2")
+    print("corps")
+    return 7
+
+fn early(n: i64) -> i64 !io
+    defer print("quitte")            # defer de fonction : tourne toujours en quittant early
+    if n == 1
+        defer print("bloc if")       # defer du bloc if : tourne en quittant le if
+        print("dans if")
+        return 1
+    print("apres")
+    return 0
+
+fn main() !io
+    print(greet())     # corps, fin 2, fin 1, 7
+    print(early(1))    # dans if, bloc if, quitte, 1
+    print(early(0))    # apres, quitte, 0
+```
+
+- `defer instruction` (une ligne) ou `defer` suivi d'un bloc indenté : l'instruction ou le
+  bloc est **enregistré** à l'endroit où le `defer` est rencontré, puis **exécuté à la sortie
+  du bloc** (fonction, `if`, `while`, `for`, `match`, `region`) qui le contient.
+- Les `defer` d'un même bloc s'exécutent en ordre **inverse** de leur enregistrement (LIFO) :
+  le dernier `defer` posé est le premier exécuté.
+- Ils s'exécutent aussi quand le bloc est quitté par `return`, `break`, `continue` ou par une
+  erreur d'exécution (panic) ; un `defer` placé après un `return` n'est jamais enregistré et
+  ne s'exécute donc pas. Un `return`/`break`/`continue` dans le corps d'un `defer` n'a pas
+  d'effet sur le contrôle du bloc appelant.
+- Le corps d'un `defer` est vérifié là où il est écrit (une variable inconnue est signalée
+  `E0202`) ; un `print` dans un `defer` compte comme effet `!io` de la fonction (`E0312`
+  sinon). Les variables sont lues au moment de l'exécution du `defer`, pas à son
+  enregistrement.
+- `kora fmt` conserve `defer instruction` sur une ligne et reformate les corps multi-lignes
+  en bloc indenté ; la sortie reste exécutable.
+- **Backend natif** : refus explicite (`defer : non supporte par le backend natif (utilisez
+  kora run)`). Limites : pas de `defer` dans une closure (corps expression uniquement), pas
+  d'arguments ni de récupération d'erreur (« recover »).
+
 ## 5 bis. Enums, `match`, `Option` et `Result`
 
 ```kora

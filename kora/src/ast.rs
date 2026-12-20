@@ -222,6 +222,10 @@ pub enum Stmt {
         body: Vec<Stmt>,
         span: Span,
     },
+    Defer {
+        body: Vec<Stmt>,
+        span: Span,
+    },
     Return {
         value: Option<Expr>,
         span: Span,

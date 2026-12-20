@@ -1065,6 +1065,12 @@ impl<'a> FnCtx<'a> {
                 }
                 self.in_region = prev;
             }
+            Stmt::Defer { body, .. } => {
+                let mut defer_env = env.clone();
+                for s in body {
+                    self.check_stmt(s, &mut defer_env);
+                }
+            }
             Stmt::Return { value, span } => {
                 match value {
                     Some(v) => {
@@ -1836,7 +1842,7 @@ fn stmt_has_io(stmt: &Stmt) -> bool {
         } => expr_has_io(start) || expr_has_io(end) || body.iter().any(stmt_has_io),
         Stmt::ForIn { iter, body, .. } => expr_has_io(iter) || body.iter().any(stmt_has_io),
         Stmt::Match { scrutinee, arms, .. } => expr_has_io(scrutinee) || arms.iter().any(|a| a.body.iter().any(stmt_has_io)),
-        Stmt::Region { body, .. } => body.iter().any(stmt_has_io),
+        Stmt::Region { body, .. } | Stmt::Defer { body, .. } => body.iter().any(stmt_has_io),
         Stmt::Return { value, .. } => value.as_ref().map(expr_has_io).unwrap_or(false),
         Stmt::Break(_) | Stmt::Continue(_) => false,
     }

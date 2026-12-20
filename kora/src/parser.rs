@@ -626,6 +626,18 @@ impl Parser {
                 }
                 Ok(Stmt::Match { scrutinee, arms, span: kw.span })
             }
+            TokenKind::Defer => {
+                let kw = self.advance();
+                let body = if matches!(self.peek_kind(), TokenKind::Newline) {
+                    self.parse_block()?
+                } else {
+                    vec![self.parse_stmt()?]
+                };
+                Ok(Stmt::Defer {
+                    body,
+                    span: kw.span,
+                })
+            }
             TokenKind::Region => {
                 let kw = self.advance();
                 let (name, _) = self.expect_ident("nom de région")?;

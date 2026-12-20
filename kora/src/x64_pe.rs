@@ -4727,6 +4727,11 @@ impl<'a> Codegen<'a> {
             Stmt::Match { .. } => {
                 return Err("`match` : non supporte par le backend natif (utilisez `kora run`)".to_string());
             }
+            Stmt::Defer { .. } => {
+                return Err(
+                    "`defer` : non supporte par le backend natif (utilisez `kora run`)".to_string(),
+                );
+            }
             Stmt::Region { body, .. } => {
                 // `region`: buffers allocated inside the block are released when the block ends.
                 // (A `return`/`break`/`continue` leaving the region skips this free; the function
@@ -7175,7 +7180,8 @@ fn collect_shadowed_decls(
                 nested.push((then_body, None));
                 nested.push((else_body, None));
             }
-            Stmt::While { body, .. } | Stmt::Region { body, .. } => nested.push((body, None)),
+            Stmt::While { body, .. } | Stmt::Region { body, .. }
+            | Stmt::Defer { body, .. } => nested.push((body, None)),
             Stmt::ForRange { var, body, .. } | Stmt::ForIn { var, body, .. } => {
                 nested.push((body, Some(var.as_str())));
             }
@@ -7362,6 +7368,9 @@ fn collect_var_stats_depth(
             Stmt::Region { body, .. } => {
                 collect_var_stats_depth(body, refs, decls, weight);
             }
+            Stmt::Defer { body, .. } => {
+                collect_var_stats_depth(body, refs, decls, weight);
+            }
             Stmt::Return { value, .. } => {
                 if let Some(e) = value {
                     collect_expr_var_refs(e, refs, weight);
@@ -7440,7 +7449,8 @@ fn stmts_assign_var(stmts: &[Stmt], name: &str) -> bool {
             Stmt::While { body, .. }
             | Stmt::ForRange { body, .. }
             | Stmt::ForIn { body, .. }
-            | Stmt::Region { body, .. } => {
+            | Stmt::Region { body, .. }
+            | Stmt::Defer { body, .. } => {
                 if stmts_assign_var(body, name) {
                     return true;
                 }
@@ -7565,7 +7575,8 @@ fn vec_only_stores_binary(stmts: &[Stmt], name: &str) -> bool {
             Stmt::While { body, .. }
             | Stmt::ForRange { body, .. }
             | Stmt::ForIn { body, .. }
-            | Stmt::Region { body, .. } => {
+            | Stmt::Region { body, .. }
+            | Stmt::Defer { body, .. } => {
                 if !vec_only_stores_binary(body, name) {
                     return false;
                 }
@@ -7617,7 +7628,8 @@ fn collect_float_vars_stmts(stmts: &[Stmt], fvars: &mut std::collections::HashSe
             Stmt::While { body, .. }
             | Stmt::ForRange { body, .. }
             | Stmt::ForIn { body, .. }
-            | Stmt::Region { body, .. } => {
+            | Stmt::Region { body, .. }
+            | Stmt::Defer { body, .. } => {
                 if collect_float_vars_stmts(body, fvars) {
                     changed = true;
                 }

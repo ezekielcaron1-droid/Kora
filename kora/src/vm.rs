@@ -673,13 +673,42 @@ impl<'a> Vm<'a> {
     }
 
     fn exec_block(&mut self, stmts: &[Stmt], env: &mut HashMap<String, Value>) -> Result<Flow, String> {
+        // `defer` : les corps sont empilés au moment où l'instruction est rencontrée, puis
+        // exécutés en ordre inverse (LIFO) à la sortie du bloc, y compris sur
+        // `return`/`break`/`continue` et sur erreur (panic).
+        let mut defers: Vec<&[Stmt]> = Vec::new();
+        let mut result: Result<Flow, String> = Ok(Flow::None);
         for s in stmts {
-            match self.exec_stmt(s, env)? {
-                Flow::None => {}
-                other => return Ok(other),
+            if let Stmt::Defer { body, .. } = s {
+                defers.push(body.as_slice());
+                continue;
+            }
+            match self.exec_stmt(s, env) {
+                Ok(Flow::None) => {}
+                Ok(other) => {
+                    result = Ok(other);
+                    break;
+                }
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
             }
         }
-        Ok(Flow::None)
+        let mut defer_err: Option<String> = None;
+        for body in defers.into_iter().rev() {
+            if let Err(e) = self.exec_block(body, env) {
+                if defer_err.is_none() {
+                    defer_err = Some(e);
+                }
+            }
+        }
+        if let Some(e) = defer_err {
+            if result.is_ok() {
+                return Err(e);
+            }
+        }
+        result
     }
 
     fn exec_stmt(&mut self, stmt: &Stmt, env: &mut HashMap<String, Value>) -> Result<Flow, String> {
@@ -979,6 +1008,7 @@ impl<'a> Vm<'a> {
                 Ok(Flow::None)
             }
             Stmt::Region { body, .. } => self.exec_block(body, env),
+            Stmt::Defer { .. } => Ok(Flow::None),
             Stmt::Return { value, .. } => {
                 let v = match value {
                     Some(e) => self.eval_expr(e, env)?,

@@ -104,6 +104,11 @@ NATIVE_UNSUPPORTED = [
         'fn apply(f: fn(i64) -> i64, x: i64) -> i64\n    return f(x)\n\nfn main() !io\n    let double = |x| x * 2\n    print(double(21))\n    print(apply(double, 5))\n    print(apply(|x| x * x, 7))\n    let k = 10\n    let addk = |x| x + k\n    print(addk(5))\n    let five = || 5\n    print(five())\n',
         "42\n10\n49\n15\n5",
     ),
+    (
+        "native_rejects_defer",
+        'fn greet() -> i64 !io\n    defer print("fin 1")\n    defer print("fin 2")\n    print("corps")\n    return 7\n\nfn early(n: i64) -> i64 !io\n    defer print("quitte")\n    if n == 1\n        defer print("bloc if")\n        print("dans if")\n        return 1\n    print("apres")\n    return 0\n\nfn main() !io\n    print(greet())\n    print(early(1))\n    print(early(0))\n',
+        "corps\nfin 2\nfin 1\n7\ndans if\nbloc if\nquitte\n1\napres\nquitte\n0",
+    ),
 ]
 
 # Arguments CLI par fichier du depot (en plus du chemin du programme)
