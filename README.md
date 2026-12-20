@@ -4,16 +4,17 @@
 
 [![Licence MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-v0.1.0-blue.svg)](CHANGELOG.md)
-[![Plateforme](https://img.shields.io/badge/plateforme-Windows%20x86--64-lightgrey.svg)](#prérequis)
+[![Plateforme](https://img.shields.io/badge/plateforme-Windows%20%7C%20Linux%20x86--64-lightgrey.svg)](#prérequis)
 [![Dépendances](https://img.shields.io/badge/dépendances-aucune-brightgreen.svg)](kora/Cargo.toml)
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-blue.svg)](.github/workflows/ci.yml)
 
 Kora est un petit langage de programmation compilé, à la syntaxe indentée proche de
 Python, qui produit des exécutables **Windows x86-64 natifs de 2 à 10 Ko**, sans runtime,
-sans CRT et sans bibliothèque externe. Son compilateur (Rust, zéro dépendance) embarque un
-**backend PE32+ fait main**, une **VM** pour le prototypage, une analyse d'**effets** et
-une **FFI Win32** pour appeler directement l'API Windows (fenêtres, contrôles, dialogues,
-callbacks).
+sans CRT et sans bibliothèque externe — et, avec `--target linux`, des binaires **ELF x86-64
+sans libc**. Son compilateur (Rust, zéro dépendance) embarque un **backend PE32+ fait main**,
+un **backend ELF64** (`kora/src/elf_linux.rs`, appels système Linux directs), une **VM** pour
+le prototypage, une analyse d'**effets** et une **FFI Win32** pour appeler directement l'API
+Windows (fenêtres, contrôles, dialogues, callbacks).
 
 | | Kora | Rust `-O3` | Python 3.11 |
 | :--- | :---: | :---: | :---: |
@@ -33,7 +34,7 @@ Aucune installation, aucun runtime : un `.exe` Windows x86-64 et c'est tout.
 | **Le compilateur** | [kora.exe](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/kora.exe) (~840 Ko, Windows x86-64, joint à la dernière release) — ou en PowerShell : `irm https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/kora.exe -OutFile kora.exe` |
 | **Archive de distribution** | [Kora-v0.1.0-win64.zip](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.1.0-win64.zip) (+ [`.sha256`](https://github.com/ezekielcaron1-droid/Kora/releases/latest/download/Kora-v0.1.0-win64.zip.sha256)) : `bin\kora.exe`, exemples, apps, docs — ou `.\scripts\download.ps1` pour la télécharger et l'extraire dans le dossier courant |
 | **Tout le code source** | [Kora-main.zip](https://github.com/ezekielcaron1-droid/Kora/archive/refs/heads/main.zip) (sans binaire : compiler avec `.\scripts\build.ps1`, Rust requis) |
-| **Binaires compilés par la CI** | Onglet **Actions** → dernier run → artefact `Kora-win64` |
+| **Binaires compilés par la CI** | Onglet **Actions** → dernier run → artefact `Kora-win64` (Windows) ou `Kora-linux-x64` (Linux) |
 
 > Astuce : une fois `kora.exe` téléchargé, `.\kora.exe build mon_prog.kora -o mon_prog.exe` produit un exécutable natif autonome.
 > Le binaire n'est plus versionné dans Git (pour éviter un `.exe` obsolète dans les sources) : il est publié par les [releases](../../releases) et reconstruit par `.\scripts\build.ps1`.
@@ -61,6 +62,18 @@ fn main() !io
 
 Depuis un clone du dépôt, lancez `.\scripts\build.ps1` (ou `build.bat`) pour compiler le
 compilateur vers `bin\kora.exe` — Rust est requis. Sinon, utilisez le `kora.exe` téléchargé ci-dessus.
+
+Sous Linux x86-64 (hôte Linux ou CI `ubuntu-latest`), avec Rust installé : même langage, même
+VM, binaire **ELF64 zéro libc** produit par le backend ELF du compilateur :
+
+```bash
+# 1. Compiler le compilateur (Rust) — binaire natif Linux
+cargo build --release --manifest-path kora/Cargo.toml      # -> kora/target/release/kora
+
+# 2. Compiler un programme Kora en ELF x86-64 sans libc et l'exécuter
+kora/target/release/kora build hello.kora --target linux -o hello
+./hello
+```
 
 ## Le langage en 60 secondes
 
@@ -150,7 +163,7 @@ La liste complète est dans [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LAN
 | **Builtins** | `print`, `len`, `min`, `max`, `abs`, math (`sqrt`, `sin`, `cos`, `exp`, `ln`, `pow`…), `vec[T](n, val)` |
 | **Sûreté** | Bornes (y compris pour un `vec` passé en paramètre), division/modulo par zéro, `i64::MIN / -1` enveloppant comme la VM, allocation invalide, pile → `Kora panic: ...`, code de sortie 101, **mêmes messages en natif et en VM** ; préconditions `requires` vérifiées à l'exécution ; typage vérifié (`E0303`–`E0308`), effets (`E0312`–`E0315`) ; contrat détaillé dans [SECURITY.md](SECURITY.md) |
 | **Mémoire** | Pas de ramasse-miettes : `vec` / `table` libérés en fin de portée ou de bloc `region` (`VirtualFree`), tampon `stdout` de 16 Ko, helpers runtime émis seulement si utilisés |
-| **Natif** | x86-64 PE32+ sans CRT, allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 |
+| **Natif** | x86-64 PE32+ sans CRT (Windows) et ELF64 sans libc (`--target linux`), allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 (cible Windows) |
 | **Outils** | `kora build`, `kora run` (VM à parité, y compris sur les panics), `kora check`, `kora cost`, `kora ast`, `kora fmt`, sortie `--json` pour les IA |
 
 ## Benchmarks
@@ -308,7 +321,7 @@ Kora/
 ├── bin/                             # kora.exe reconstruit localement par scripts/build.ps1 (non versionné ; publié dans les releases)
 ├── kora/                            # compilateur écrit en Rust (0 dépendance)
 │   ├── Cargo.toml, Cargo.lock, README.md
-│   └── src/  lexer.rs  parser.rs  sema.rs  vm.rs  x64_pe.rs  fmt.rs  ast.rs  json.rs  main.rs
+│   └── src/  lexer.rs  parser.rs  sema.rs  vm.rs  x64_pe.rs  elf_linux.rs  fmt.rs  ast.rs  json.rs  main.rs
 ├── apps/
 │   ├── calculateur_capacites.kora   # calculs en virgule fixe i64
 │   └── calculateur_capacites_v2.kora
@@ -319,7 +332,8 @@ Kora/
 │   ├── test_batteries.py            # 11 programmes natif + VM comparés à Python, panics
 │   ├── test_typecheck.py            # 36 cas : 25 rejets attendus, 11 positifs natif + VM
 │   ├── security_audit.py            # parité natif/VM S1–S13, P1–P8, récursion VM R1–R2, fuzzing F1–F7
-│   └── test_differential.py         # différentiel natif (PE32+) vs VM : 26 cas + exemples/apps du dépôt
+│   ├── test_differential.py         # différentiel natif (PE32+) vs VM : 26 cas + exemples/apps du dépôt
+│   └── test_linux.py                # backend Linux (ELF64, hôte Linux) : différentiel vs VM, E/S, panics, format ELF
 ├── bench/
 │   ├── run_bench.py                 # Grand Slam (Kora / Rust / Python)
 │   ├── run_academic_bench.py        # CLBG / SciMark
@@ -335,7 +349,7 @@ Kora/
 │   └── download.ps1                 # télécharge et extrait l'archive de la dernière release
 ├── release/                         # archive générée (non versionnée)
 └── .github/workflows/
-    ├── ci.yml                       # build + exemples + tests + benchmarks + artefact
+    ├── ci.yml                       # Windows : build + exemples + tests + benchmarks + artefact ; Linux : backend ELF (test_linux.py)
     └── release.yml                  # sur tag v* : tests + archive + release GitHub
 ```
 
@@ -370,10 +384,24 @@ python tests\test_differential.py     # différentiel natif vs VM : 26 PASS atte
 python bench\run_bench.py             # 6 benchmarks comparés à Rust et Python
 ```
 
+**Backend Linux** (hôte Linux x86-64, ou job CI `linux-test` sur `ubuntu-latest`) :
+
+```bash
+cargo build --release --manifest-path kora/Cargo.toml
+python3 tests/test_linux.py           # différentiel ELF vs VM + E/S + panics + format ELF (rc=0 attendu)
+```
+
+Sur un hôte non Linux, `tests/test_linux.py` s'arrête avec `SKIP` (code 0) : les binaires ELF
+ne peuvent pas y être exécutés ; les tests Windows (`test_differential.py` etc.) restent la
+référence pour le PE32+.
+
 ### CLI du compilateur
 
 ```text
-kora build <file.kora> -o out.exe   compile en PE32+ Windows x86-64 natif (0 CRT)
+kora build <file.kora> -o out.exe                     compile en PE32+ Windows x86-64 natif (0 CRT)
+kora build <file.kora> --target linux -o out          compile en ELF64 Linux x86-64 natif (0 libc)
+                                                      (cible par défaut : windows sur hôte Windows, linux sinon ;
+                                                       alias acceptés : win/pe/windows, elf/linux ; -o par défaut : a.exe / a.out)
 kora run   <file.kora>              exécute via la VM (mêmes résultats que le natif)
 kora check <file.kora> [--json]     vérifie types, effets et coût mémoire
 kora cost  <file.kora> [--json]     analyse boucles vectorisables et allocations
@@ -410,8 +438,17 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 
 ## Limites connues (v0.1.0)
 
-- **Windows x86-64 uniquement** (PE32+, API Win32 `*A` ANSI).
+- **Deux cibles natives x86-64** : Windows (PE32+, API Win32 `*A` ANSI, comportement par défaut
+  sur hôte Windows) et Linux (`--target linux`, ELF64 zéro libc : syscalls directs via les shims
+  de `elf_linux.rs`, sans CRT ni `ld.so`). Sur Linux, la FFI Win32 (`win(...)`, user32/gdi32/
+  comdlg32, sous-système GUI) est **refusée à la compilation** ; `mem_alloc`/`mem_load*`/
+  `mem_store*`/`fn_addr`/`ptr_str`, `env_get`, `arg_*`, `input`, fichiers, `now_ms`, `clock_ms`,
+  `sleep_ms` et les builtins `print`/`str_*`/maths restent disponibles. Les arguments de ligne
+  de commande contenant un espace sont relus correctement par `arg_*`.
 - `kora run` (VM) ne peut pas exécuter les applications fenêtrées : utiliser `kora build`.
+  La VM ne connaît pas non plus `env_get`, `input`, les builtins de fichiers ni `mem_*`/
+  `now_ms`/`sleep_ms` (`kora run` renvoie une erreur explicite) : ces programmes s'exécutent
+  en natif (PE32+ ou ELF).
 - **Backend natif** : les tables SoA et les champs de structure ne sont gérés que par le motif
   vectorisé `for p in table` avec `p.x += p.vx * 0.016 ; p.y += p.vy * 0.016`. Toute autre
   itération sur une table, sur un `vec` (`for x in v`) ou tout accès/écriture de champ hors de
@@ -437,7 +474,7 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 - Support natif générique des tables/structures (au-delà du motif particules) et `for x in vec`.
 - SIMD / vectorisation des boucles signalées par `kora cost`.
 - API Win32 Unicode (`*W`) en plus des versions ANSI `*A`.
-- Support d'autres cibles (Linux ELF) et auto-hébergement à terme.
+- Support d'autres architectures (ARM64) et auto-hébergement à terme.
 
 Le détail (fait / priorité 1 à 3 / hors périmètre) est dans [ROADMAP.md](ROADMAP.md).
 

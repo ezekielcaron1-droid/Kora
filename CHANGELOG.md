@@ -38,6 +38,37 @@ Toutes les évolutions notables de Kora. Format inspiré de [Keep a Changelog](h
   appel FFI sans `!ffi` (`E0315`).
 - Seule conversion implicite : `i64 → f32/f64` ; `f64 → i64` exige `as i64`.
 
+### Backend Linux (ELF64, zéro libc)
+- **`kora build --target linux`** (alias `elf`) : nouveau backend **ELF x86-64** (`kora/src/elf_linux.rs`)
+  sans libc ni `ld.so` — ELF64 `ET_EXEC`, point d'entrée `0x401000`, un seul segment `PT_LOAD`,
+  code au même format que le PE32+ (ABI Win64 interne). Cible par défaut : `windows` sur hôte
+  Windows, `linux` sinon ; `--target windows|win|pe` force le PE32+ ; cible inconnue refusée
+  (code 1) ; sortie par défaut `a.out` (Linux) / `a.exe` (Windows) ; bit exécutable `0755` posé
+  sur hôte Unix.
+- **Runtime Linux** : les 16 imports kernel32 sont redirigés par une table d'adresses en
+  `.rdata` vers des shims en appels système directs (`exit_group`, `write`, `read`, `openat`,
+  `close`, `fstat`, `newfstatat`, `unlink`, `mmap`, `munmap`, `clock_gettime`, `nanosleep`) ;
+  les 30 slots GUI pointent sur un stub de repli.
+- **FFI** : `win(...)` est refusé à la compilation pour la cible Linux (message explicite : FFI
+  Win32 réservée à Windows) ; `mem_alloc`/`mem_load*`/`mem_store*`/`fn_addr`/`ptr_str`
+  restent disponibles (`mmap`/`munmap`, taille nulle ou négative refusée → panic
+  `allocation invalide`).
+- **Builtins** : `print`, `input`, `read_file`, `write_file`, `file_exists`, `delete_file`,
+  `env_get`, `arg_count`/`arg_str`/`arg_int` (arguments avec espaces/tabulations mis entre
+  guillemets), `now_ms`, `sleep_ms` et les builtins chaînes/maths fonctionnent en ELF.
+- **`clock_ms()` en natif** (PE32+ et ELF) : temps écoulé depuis le démarrage en `f64`, base
+  `GetTickCount64` relevée dans le `.bss` par le point d'entrée (aligné sur la VM) ; auparavant
+  seul le PE/VM le connaissaient partiellement (`Symbole natif introuvable` sur `kora build`).
+- **`Codegen::apply_relocs`** partagé PE/ELF ; `compile_to_pe` / `compile_to_elf` via
+  `compile_native(program, linux)`.
+- **Tests** : nouveau `tests/test_linux.py` (hôte Linux, stdlib seule ; `SKIP` code 0 sur hôte
+  non Linux) : différentiel ELF exécuté vs VM sur 18 extraits, builtins E/S/FFI absents de la
+  VM comparés à des sorties attendues fixes, 6 exemples, 10 panics (rc 101 + message),
+  rejet de `win()`, cible inconnue, sortie par défaut `a.out`, en-tête ELF64/ET_EXEC/entry
+  `0x401000`, absence de `PT_INTERP`/`PT_DYNAMIC` et de référence `libc`.
+- **CI** : nouveau job `linux-test` sur `ubuntu-latest` (build Rust, `python3 tests/test_linux.py`,
+  artefact `Kora-linux-x64`) ; le job Windows est inchangé.
+
 ### Tests et documentation
 - `tests/security_audit.py` réécrit : parité natif/VM (S1–S13), parité de comportement
   P1–P8 (`i64::MIN / -1`, enveloppement, `requires`, `vec` en paramètre, `region`),

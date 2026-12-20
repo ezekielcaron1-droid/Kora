@@ -29,12 +29,12 @@ Sans Rust, `bin\kora.exe` fonctionne immédiatement.
 
 | Chemin | Contenu |
 | :--- | :--- |
-| `kora/` | compilateur (Rust) : lexer, parseur, sema, VM, backend x86-64/PE32+, formateur, CLI |
+| `kora/` | compilateur (Rust) : lexer, parseur, sema, VM, backend x86-64 (PE32+ Windows et ELF64 Linux), formateur, CLI |
 | `bin/` | binaire local `kora.exe` reconstruit par `scripts/build.ps1` (non versionné ; publié dans les releases) |
 | `apps/` | applications écrites en Kora (`calculateur_capacites.kora`, `calculateur_capacites_v2.kora`) |
 | `examples/` | petits programmes d'exemple `.kora` |
 | `docs/` | vision, architecture, syntaxe, roadmap, décisions, batteries, Win32 FFI, référence |
-| `tests/` | `test_batteries.py`, `test_typecheck.py`, `security_audit.py`, `test_differential.py` |
+| `tests/` | `test_batteries.py`, `test_typecheck.py`, `security_audit.py`, `test_differential.py`, `test_linux.py` |
 | `bench/` | charges de travail et scripts de benchmark (`bench/results/` = sorties brutes) |
 | `scripts/` | `build.ps1`, `test.ps1`, `package.ps1`, `download.ps1` |
 | `BENCHMARKS.md` | résultats consolidés |
@@ -69,9 +69,21 @@ Dans `kora/src/x64_pe.rs`, ajouter le nom dans le bon tableau (`KERNEL32_IMPORTS
 `[&str; N]`. C'est tout : le slot, la table d'imports (filtrée sur les fonctions utilisées)
 et le sous-système PE (CUI → GUI) suivent automatiquement.
 
+## Backend Linux (ELF64)
+
+Le codegen x86-64 de `x64_pe.rs` est partagé par les deux cibles : seuls les appels IAT
+(`FF 15`) changent de destination. Pour la cible Linux, `elf_linux.rs` fournit les shims des
+16 imports kernel32 (appels système directs) et l'assemblage ELF64. Un nouveau builtin ou
+helper qui passe par un import kernel32 existant fonctionne donc aussi en ELF ; s'il utilise
+la FFI Win32 (`win(...)`), il reste réservé à Windows. Valider sur un hôte Linux avec
+`python3 tests/test_linux.py` (job CI `linux-test`) ; sur hôte non Linux, le script rend 0
+avec `SKIP`.
+
 ## Avant une pull request
 
 - `.\test.bat` passe (0 échec).
+- Backend Linux touché (`x64_pe.rs`, `elf_linux.rs`, `main.rs`) : `python3 tests/test_linux.py`
+  passe sur un hôte Linux (ou la CI `linux-test`).
 - Les benchmarks ne régressent pas (`.\test.bat -Bench` ou `python bench\run_bench.py`).
 - `docs/08-REFERENCE-LANGAGE.md` / `CHANGELOG.md` mis à jour si le langage ou la CLI change.
 - Un binaire console simple garde sa taille (`hello` = 2 048 octets).

@@ -71,3 +71,28 @@ jobs:
         with:
           name: Kora-win64
           path: bin/kora.exe
+
+  linux-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compiler le compilateur Kora (Rust)
+        run: |
+          cargo build --release --manifest-path kora/Cargo.toml
+          mkdir -p bin
+          cp kora/target/release/kora bin/kora
+          chmod +x bin/kora
+
+      - name: Backend Linux (ELF x86-64 zero libc) : differentiel vs VM, E/S, panics, format
+        run: python3 tests/test_linux.py
+
+      - name: Publier le compilateur Linux (artefact telechargeable)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kora-linux-x64
+          path: bin/kora

@@ -233,7 +233,7 @@ Les chaînes allouées dynamiquement (concaténation, `str_*`…) ne sont **jama
 
 | Builtin | Signature | Effet | Description |
 | :--- | :--- | :--- | :--- |
-| `win("Nom", args...)` | variadique `→ i64` | `!io` + `!ffi` | appelle une fonction Win32 importée (kernel32, user32, gdi32, comdlg32) |
+| `win("Nom", args...)` | variadique `→ i64` | `!io` + `!ffi` | appelle une fonction Win32 importée (kernel32, user32, gdi32, comdlg32) — **cible Windows uniquement** |
 | `mem_alloc(n)` | `i64 → i64` | `!ffi` | `VirtualAlloc` zéro-rempli ; panic si échec |
 | `mem_load64/32/8(ptr, off)` | `(i64, i64) → i64` | `!ffi` | lecture mémoire |
 | `mem_store64/32/8(ptr, off, val)` | `(i64, i64, i64) → unit` | `!ffi` | écriture mémoire |
@@ -243,6 +243,11 @@ Les chaînes allouées dynamiquement (concaténation, `str_*`…) ne sont **jama
 L'effet `!ffi` est contrôlé au site d'appel (`E0315`) : une fonction qui appelle l'un de ces
 builtins doit déclarer `!ffi` dans sa signature, et toute fonction qui appelle une telle
 fonction doit aussi déclarer `!ffi` (comme pour `!io`).
+
+Sur la **cible Linux** (`--target linux`), `win(...)` est refusé à la compilation (message
+`Erreur backend natif x86-64: win(...) n'est pas supporté pour la cible Linux (ELF) …`) : la
+FFI Win32 (user32/gdi32/comdlg32) est réservée à Windows. `mem_alloc`, `mem_load*`,
+`mem_store*`, `fn_addr` et `ptr_str` restent disponibles (allocation via `mmap`/`munmap`).
 
 ## 12. Sécurité à l'exécution (natif **et** VM, parité garantie)
 
@@ -301,14 +306,44 @@ kora cost  <fichier.kora> [--json]    Analyse boucles vectorisables et allocatio
 kora ast   <fichier.kora> [--json]    Exporte l'AST en JSON (pour IA)
 kora fmt   <fichier.kora>             Formate en syntaxe canonique (sur stdout)
 kora run   <fichier.kora>             Exécute via la VM Kora
-kora build <fichier.kora> -o out.exe  Compile en PE32+ Windows x86-64 natif (0 CRT)
+kora build <fichier.kora> [--target windows|linux] [-o sortie]
+                                      Compile en natif x86-64 : PE32+ Windows (0 CRT)
+                                      ou ELF64 Linux (0 libc)
 ```
 
 - `kora build` produit un exécutable autonome de 2 à 10 Ko (`hello` : 2 048 octets,
   application multi-fonctions : 10 240 octets), sans dépendance CRT ni runtime.
+- **Cible** : `--target windows` (alias `win`, `pe`) produit un PE32+ ; `--target linux`
+  (alias `elf`) produit un ELF64. Par défaut : `windows` sur un hôte Windows, `linux` sinon.
+  Une cible inconnue est refusée (code de sortie 1). Sans `-o`, la sortie s'appelle `a.exe`
+  (Windows) ou `a.out` (Linux).
 - Le sous-système PE est **CUI (console)** par défaut et passe en **WINDOWS (GUI)**
-  automatiquement si le programme utilise une fonction Win32 hors kernel32.
+  automatiquement si le programme utilise une fonction Win32 hors kernel32 (cible Windows).
 - Codes de sortie : `0` succès, `1` erreur (compilation/VM), `101` panic à l'exécution.
+
+### 13 bis. Cible Linux (`--target linux`, ELF64, zéro libc)
+
+- **Format** : ELF64 `ET_EXEC` x86-64, point d'entrée `0x401000`, un seul segment `PT_LOAD`
+  (RWX), ni `PT_INTERP` ni `PT_DYNAMIC` : le binaire ne dépend ni de `libc` ni de `ld.so`.
+- **Runtime** : le même code machine que la cible Windows (ABI Win64 interne) ; seuls les
+  appels aux 16 imports kernel32 sont redirigés, via une table d'adresses en `.rdata`, vers
+  des shims en appels système Linux directs (`kora/src/elf_linux.rs`) : `exit_group`,
+  `write`, `read`, `openat`, `close`, `fstat`, `newfstatat`, `unlink`, `mmap`, `munmap`,
+  `clock_gettime`, `nanosleep`. Les slots GUI (user32/gdi32/comdlg32) pointent sur un stub
+  de repli, et `win(...)` est refusé à la compilation pour cette cible.
+- **Builtins** : `print`, `input`, `read_file`, `write_file`, `file_exists`, `delete_file`,
+  `env_get`, `arg_count`, `arg_str`, `arg_int`, `now_ms`, `clock_ms`, `sleep_ms`, `mem_*`,
+  `fn_addr`, `ptr_str`, chaînes et mathématiques — mêmes sorties qu'en PE32+ de référence.
+  `now_ms()`/`clock_ms()` reposent sur `CLOCK_MONOTONIC` ; `clock_ms()` = millisecondes
+  écoulées depuis le démarrage.
+- **Arguments CLI** : `GetCommandLineA` est reconstruit depuis `argv` ; un argument contenant
+  un espace ou une tabulation est mis entre guillemets pour que `arg_*` le retrouve tel quel.
+- **Compilation croisée** : `kora build prog.kora --target linux` fonctionne aussi depuis un
+  hôte Windows (le compilateur produit l'ELF ; l'exécution, elle, demande un noyau Linux).
+- **Validation** : sur hôte Linux, `python3 tests/test_linux.py` (job CI `linux-test`,
+  `ubuntu-latest`) compare l'ELF exécuté nativement à la VM, vérifie les E/S, les panics
+  (code 101), le rejet de `win(...)` et l'en-tête ELF. Sur hôte non Linux, ce script
+  s'arrête avec `SKIP` (code 0).
 
 ## 14. Limites actuelles (V0.1)
 
@@ -325,7 +360,9 @@ kora build <fichier.kora> -o out.exe  Compile en PE32+ Windows x86-64 natif (0 C
   ne sont pas bornés à l'exécution (un `vec` l'est, y compris en paramètre).
 - `requires` vérifié à l'exécution (pas de clause `ensures`) ; `region` libère les `vec` du
   bloc à sa sortie (pas une arène ; un saut hors du bloc laisse au pire une fuite).
-- La feuille de route (modules, ELF/Linux, Unicode `*W`, SIMD `f64`, `match`…) est dans
+- Cible Linux : pas de FFI Win32 (`win(...)` refusé), pas de GUI, pas de sous-système PE ;
+  le reste du langage et des builtins est identique (voir § 13 bis).
+- La feuille de route (modules, Unicode `*W`, SIMD `f64`, `match`…) est dans
   [ROADMAP.md](../ROADMAP.md).
 - Sortie standard uniquement (pas de `stderr` dédié), entrée texte par `input()`.
 - Win32 : jeu de fonctions limité à la liste de `docs/07` (extensible en une ligne dans
@@ -333,6 +370,10 @@ kora build <fichier.kora> -o out.exe  Compile en PE32+ Windows x86-64 natif (0 C
 - La VM n'exécute pas le FFI Win32 ni l'accès mémoire brut. En revanche elle accepte les
   arguments CLI : `kora run prog.kora a b` → `arg_count()` = 3, `arg_str(0)` = `prog.kora`,
   `arg_str(1)` = `a`, `arg_int(2)` = 0 si non numérique.
+- La VM ne connaît pas `env_get`, `input`, `read_file`, `write_file`, `file_exists`,
+  `delete_file`, `mem_*`, `now_ms`, `sleep_ms` : `kora run` renvoie une erreur explicite
+  (`Fonction inconnue` / `n'est pas disponible dans la VM`) ; ces programmes s'exécutent en
+  natif (PE32+ ou ELF). `tests/test_linux.py` les compare à des sorties attendues fixes.
 - `kora run` est nettement plus lente que le natif sur les boucles lourdes (ex. `fib.kora`,
   `sum_loop.kora`, `particles.kora` dépassent 10 s en VM et sont `SKIP` dans
   `tests/test_differential.py`).

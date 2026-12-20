@@ -217,3 +217,18 @@ un pointeur factice masquerait un bug.
 **Un programme qui utilise `win(...)` ou l'accès mémoire brut ne se lance donc pas avec
 `kora run` : il faut `kora build`.** L'analyse d'effets (`!ffi`, `E0315`) s'applique aux deux
 backends : `kora check` et `kora run` rejettent un appel FFI sans `!ffi` dans la signature.
+
+## 5. Cible Linux (`--target linux`)
+
+- `win(...)` (kernel32, user32, gdi32, comdlg32) est **refusé à la compilation** pour la cible
+  Linux : `Erreur backend natif x86-64: win(...) n'est pas supporté pour la cible Linux (ELF) :
+  la FFI Win32 (user32/gdi32/comdlg32) est réservée à Windows ; mem_alloc/mem_load/mem_store/
+  fn_addr/ptr_str restent disponibles`. Aucune fenêtre ni boîte de dialogue Win32 n'existe en
+  ELF.
+- `mem_alloc` (`VirtualAlloc` → `mmap` anonyme lecture/écriture, taille totale en tête de page,
+  pointeur utilisateur à `base + 16`), `mem_load64/32/8`, `mem_store64/32/8`, `fn_addr` et
+  `ptr_str` fonctionnent en ELF (`!ffi` requis, comme sur Windows). `mem_alloc(n)` avec `n <= 0`
+  ou un `mmap` refusé (taille déraisonnable) → `Kora panic: allocation invalide` (rc 101).
+- Les helpers E/S du runtime (`read_file`, `write_file`, `file_exists`, `delete_file`,
+  `env_get`, `input`, `arg_*`) sont compilés par le même codegen et passent par les shims
+  kernel32 → syscalls Linux (voir `docs/08-REFERENCE-LANGAGE.md`, § 13 bis).

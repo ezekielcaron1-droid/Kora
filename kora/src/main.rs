@@ -1,4 +1,5 @@
 mod ast;
+mod elf_linux;
 mod fmt;
 mod json;
 mod lexer;
@@ -158,23 +159,70 @@ fn main() {
                 }
                 process::exit(1);
             }
+            // Cible native : `--target linux` (ELF64) ou `--target windows` (PE32+).
+            // Par défaut : Windows sur un hôte Windows, Linux ailleurs.
+            let default_target = if cfg!(target_os = "windows") { "windows" } else { "linux" };
+            let target = args
+                .windows(2)
+                .find(|w| w[0] == "--target")
+                .map(|w| w[1].to_ascii_lowercase())
+                .unwrap_or_else(|| default_target.to_string());
+            let linux = match target.as_str() {
+                "linux" | "elf" => true,
+                "windows" | "win" | "pe" => false,
+                other => {
+                    eprintln!(
+                        "Cible inconnue `{}` pour --target (attendu: linux ou windows)",
+                        other
+                    );
+                    process::exit(1);
+                }
+            };
             let out_path = args
                 .windows(2)
                 .find(|w| w[0] == "-o")
                 .map(|w| w[1].clone())
-                .unwrap_or_else(|| "a.exe".to_string());
+                .unwrap_or_else(|| {
+                    if linux {
+                        "a.out".to_string()
+                    } else {
+                        "a.exe".to_string()
+                    }
+                });
 
-            match x64_pe::compile_to_pe(&program) {
+            let compiled = if linux {
+                x64_pe::compile_to_elf(&program)
+            } else {
+                x64_pe::compile_to_pe(&program)
+            };
+            match compiled {
                 Ok(bytes) => {
                     if let Err(e) = fs::write(&out_path, &bytes) {
                         eprintln!("Erreur écriture `{}`: {}", out_path, e);
                         process::exit(1);
                     }
-                    println!(
-                        "Compilé en natif x86-64 PE32+ : {} ({} octets, 0 dépendance CRT)",
-                        out_path,
-                        bytes.len()
-                    );
+                    if linux {
+                        // Sur un hôte Unix, rendre le binaire ELF directement exécutable.
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = fs::set_permissions(
+                                &out_path,
+                                fs::Permissions::from_mode(0o755),
+                            );
+                        }
+                        println!(
+                            "Compilé en natif x86-64 ELF (Linux) : {} ({} octets, 0 dépendance libc)",
+                            out_path,
+                            bytes.len()
+                        );
+                    } else {
+                        println!(
+                            "Compilé en natif x86-64 PE32+ : {} ({} octets, 0 dépendance CRT)",
+                            out_path,
+                            bytes.len()
+                        );
+                    }
                 }
                 Err(e) => {
                     eprintln!("Erreur backend natif x86-64: {}", e);
@@ -252,5 +300,7 @@ fn print_usage() {
     eprintln!("  kora ast   <file.kora> [--json]   Exporte la structure AST en JSON (pour IA)");
     eprintln!("  kora fmt   <file.kora>            Formate en syntaxe canonique");
     eprintln!("  kora run   <file.kora>            Exécute via la VM Kora");
-    eprintln!("  kora build <file.kora> -o out.exe Compile en exécutable natif Windows x86-64 (PE32+)");
+    eprintln!("  kora build <file.kora> -o out.exe Compile en exécutable natif (PE32+ par défaut sur Windows)");
+    eprintln!("  kora build <file.kora> --target linux -o out   Compile en exécutable natif Linux x86-64 (ELF64, zéro libc)");
+    eprintln!("  kora build <file.kora> --target windows -o out.exe  Force la cible Windows (PE32+, zéro CRT)");
 }

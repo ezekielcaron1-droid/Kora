@@ -104,6 +104,8 @@ Un agent IA ou un humain voit immédiatement ce qu'une fonction peut faire en li
 
 > **Avantage majeur** : toutes les optimisations différenciantes (SoA, élimination d'aliasing, arènes, FBIP, fusion de boucles, vérification de shapes) vivent dans **notre** SSA IR et profitent à tous les backends.
 
+**État implémenté (V0.1)** : le backend natif x86-64 est écrit de zéro dans `kora/src/x64_pe.rs` (aucun Cranelift) et vise deux formats avec le même code machine (ABI Win64 interne) : **PE32+ Windows** sans CRT (table d'imports kernel32/user32/gdi32/comdlg32) et **ELF64 Linux** sans libc (`kora/src/elf_linux.rs`, `kora build --target linux`) où chaque import kernel32 est remplacé dans l'IAT par un shim en appels système directs (`read`, `write`, `openat`, `fstat`, `mmap`, `munmap`, `clock_gettime`, `nanosleep`, `exit_group`…). L'ELF produit est un `ET_EXEC` à un seul segment `PT_LOAD`, sans `PT_INTERP` ni `PT_DYNAMIC`. Voir [docs/08-REFERENCE-LANGAGE.md](08-REFERENCE-LANGAGE.md) § 13 bis.
+
 ---
 
 ## 5. Stratégie d'auto-hébergement (Self-Hosting)

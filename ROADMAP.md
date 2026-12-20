@@ -49,6 +49,13 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   documenté pour l'exemple d'erreur, la FFI et les VM trop lentes).
 - **Binaire hors Git** : `bin/kora.exe` retiré du suivi (reconstruit par `scripts/build.ps1`,
   publié dans les releases GitHub et téléchargé par `scripts/download.ps1`).
+- **Backend ELF x86-64 (Linux)** : `kora build --target linux` produit un ELF64 `ET_EXEC` sans
+  libc (appels système directs via les shims de `kora/src/elf_linux.rs` : `read`/`write`/
+  `openat`/`fstat`/`mmap`/`munmap`/`clock_gettime`/`nanosleep`/`exit_group`…), même codegen
+  x86-64 que le PE32+. Builtins E/S, `env_get`, `arg_*`, `mem_*`/`fn_addr`/`ptr_str`,
+  `now_ms`/`clock_ms`/`sleep_ms` ; `win(...)` refusé à la compilation (FFI Win32 réservée à
+  Windows). Validé par `tests/test_linux.py` sur `ubuntu-latest` (différentiel vs VM, E/S,
+  panics rc 101, rejet de `win()`, en-tête/format ELF).
 
 ## Priorité 1 — fiabilité du backend natif
 
@@ -74,7 +81,8 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
 
 - SIMD réellement utilisé pour `f64` (aujourd'hui SSE2 scalaire pour les `f64`, SIMD pour
   les `f32` des tables SoA) ; vectorisation des boucles signalées par `kora cost`.
-- Backend **ELF x86-64 (Linux)** en plus du PE32+ ; sortie `kora build --target linux`.
+- Support d'autres architectures que x86-64 (ex. ARM64 Linux) ; le backend ELF x86-64 étant
+  fait, la cible Linux est disponible via `kora build --target linux`.
 - Auto-hébergement à terme (le compilateur est aujourd'hui écrit en Rust, sans dépendance).
 - Réduire les optimisations spécifiques à un benchmark au profit de passes générales
   (spécialisation d'appels, force brute des défauts bien choisis).

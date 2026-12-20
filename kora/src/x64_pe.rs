@@ -11,7 +11,9 @@ const STDOUT_BUF_SIZE: usize = 16384;
 const BSS_HANDLE_OFF: usize = 0;
 const BSS_LEN_OFF: usize = 8;
 const BSS_BUF_OFF: usize = 16;
-const BSS_TOTAL_SIZE: usize = 16 + STDOUT_BUF_SIZE;
+/// Tick (ms, GetTickCount64) relevé au démarrage : sert de base à `clock_ms`.
+const BSS_START_TICK_OFF: usize = 16 + STDOUT_BUF_SIZE;
+pub const BSS_TOTAL_SIZE: usize = 24 + STDOUT_BUF_SIZE;
 
 const IMP_EXIT_PROCESS: usize = 0;
 const IMP_GET_STD_HANDLE: usize = 1;
@@ -331,10 +333,13 @@ struct Codegen<'a> {
     // Seuls ceux-ci sont émis dans la table d'imports : les binaires console gardent
     // exactement leurs imports kernel32 d'origine (aucune DLL GUI chargée inutilement).
     used_imports: Vec<bool>,
+    // Cible Linux (ELF x86-64) : l'IAT pointe sur les shims syscall du module
+    // `elf_linux` et `win(...)` (FFI Win32) est refusé à la compilation.
+    linux: bool,
 }
 
 impl<'a> Codegen<'a> {
-    fn new(program: &'a Program) -> Self {
+    fn new(program: &'a Program, linux: bool) -> Self {
         let mut structs = HashMap::new();
         for s in &program.structs {
             structs.insert(s.name.clone(), s);
@@ -420,6 +425,7 @@ impl<'a> Codegen<'a> {
             const_ints: HashMap::new(),
             uses_gui: false,
             used_imports: vec![false; TOTAL_IMPORTS],
+            linux,
         }
     }
 
@@ -547,9 +553,17 @@ impl<'a> Codegen<'a> {
     }
 
     fn emit_entry_stub(&mut self) {
+        if self.linux {
+            self.emit_entry_stub_linux();
+            return;
+        }
         // Win64 entry point starts with rsp % 16 == 8.
         // sub rsp, 40 aligns rsp to 16 and reserves 32-byte shadow space.
         self.emit(&[0x48, 0x83, 0xEC, 0x28]);
+        // Tick de départ pour `clock_ms` (stocké dans le .bss).
+        self.emit_call_iat(IMP_GET_TICK_COUNT64);
+        self.emit(&[0x48, 0x89, 0x05]); // mov [rip+BSS_START_TICK_OFF], rax
+        self.emit_bss_reloc(BSS_START_TICK_OFF);
         self.emit_call_rel(RelocTarget::Fn("main".to_string()));
         // Flush buffered stdout before exiting
         self.emit_call_rel(RelocTarget::FlushStdoutHelper);
@@ -557,6 +571,39 @@ impl<'a> Codegen<'a> {
         self.emit(&[0x31, 0xC9]);
         self.emit_call_iat(IMP_EXIT_PROCESS);
         self.emit_u8(0xCC);
+    }
+
+    /// Point d'entrée ELF (`_start`) : le noyau Linux fournit argc/argv/envp sur
+    /// la pile (rsp % 16 == 0). On sauvegarde argc, argv et envp dans le .bss,
+    /// puis on appelle `main` avec l'alignement attendu par le codegen
+    /// (rsp % 16 == 8 à l'entrée de `main`). Sortie par exit_group(0).
+    fn emit_entry_stub_linux(&mut self) {
+        use crate::elf_linux::*;
+        // mov rax, [rsp] ; mov [rip+ARGC], rax
+        self.emit(&[0x48, 0x8B, 0x04, 0x24]);
+        self.emit(&[0x48, 0x89, 0x05]);
+        self.emit_bss_reloc(LINUX_ARGC_OFF);
+        // lea rax, [rsp+8] ; mov [rip+ARGV], rax
+        self.emit(&[0x48, 0x8D, 0x44, 0x24, 0x08]);
+        self.emit(&[0x48, 0x89, 0x05]);
+        self.emit_bss_reloc(LINUX_ARGV_OFF);
+        // envp = argv + (argc+1)*8 = rsp + (argc+2)*8
+        // mov rcx, [rsp] ; add rcx, 2 ; lea rax, [rsp+rcx*8] ; mov [rip+ENVP], rax
+        self.emit(&[0x48, 0x8B, 0x0C, 0x24]);
+        self.emit(&[0x48, 0x83, 0xC1, 0x02]);
+        self.emit(&[0x48, 0x8D, 0x04, 0xCC]);
+        self.emit(&[0x48, 0x89, 0x05]);
+        self.emit_bss_reloc(LINUX_ENVP_OFF);
+        // Tick de départ pour `clock_ms` (stocké dans le .bss).
+        self.emit_call_iat(IMP_GET_TICK_COUNT64);
+        self.emit(&[0x48, 0x89, 0x05]); // mov [rip+BSS_START_TICK_OFF], rax
+        self.emit_bss_reloc(BSS_START_TICK_OFF);
+        // sub rsp, 32 ; call main ; call flush_stdout
+        self.emit(&[0x48, 0x83, 0xEC, 0x20]);
+        self.emit_call_rel(RelocTarget::Fn("main".to_string()));
+        self.emit_call_rel(RelocTarget::FlushStdoutHelper);
+        // xor edi, edi ; mov eax, 231 ; syscall ; hlt
+        self.emit(&[0x31, 0xFF, 0xB8, 0xE7, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xF4]);
     }
 
     fn emit_flush_stdout_helper(&mut self) {
@@ -5212,6 +5259,17 @@ impl<'a> Codegen<'a> {
                     self.emit_call_iat(IMP_GET_TICK_COUNT64);
                     return Ok(());
                 }
+                if name == "clock_ms" && args.is_empty() {
+                    // Millisecondes écoulées depuis le démarrage, en f64 (même
+                    // sémantique que la VM : elapsed depuis le lancement).
+                    self.emit_call_iat(IMP_GET_TICK_COUNT64);
+                    self.emit(&[0x48, 0x8B, 0x0D]); // mov rcx, [rip+BSS_START_TICK_OFF]
+                    self.emit_bss_reloc(BSS_START_TICK_OFF);
+                    self.emit(&[0x48, 0x29, 0xC8]); // sub rax, rcx
+                    self.emit(&[0xF2, 0x48, 0x0F, 0x2A, 0xC0]); // cvtsi2sd xmm0, rax
+                    self.emit(&[0x66, 0x48, 0x0F, 0x7E, 0xC0]); // movq rax, xmm0
+                    return Ok(());
+                }
                 if name == "sleep_ms" && args.len() == 1 {
                     self.compile_expr(&args[0])?;
                     self.emit(&[0x48, 0x89, 0xC1]); // mov rcx, rax
@@ -5631,6 +5689,12 @@ impl<'a> Codegen<'a> {
                 // Le premier argument doit être un littéral de chaîne : la fonction est
                 // résolue à la compilation vers son slot IAT (kernel32/user32/gdi32/comdlg32).
                 if name == "win" {
+                    if self.linux {
+                        return Err(
+                            "win(...) n'est pas supporté pour la cible Linux (ELF) : la FFI Win32 (user32/gdi32/comdlg32) est réservée à Windows ; mem_alloc/mem_load/mem_store/fn_addr/ptr_str restent disponibles"
+                                .to_string(),
+                        );
+                    }
                     let fn_name = match args.first() {
                         Some(Expr::Str(s, _)) => s.clone(),
                         _ => {
@@ -6601,6 +6665,118 @@ impl<'a> Codegen<'a> {
         Ok(true)
     }
 
+    /// Résout et applique toutes les relocations 32 bits RIP-relatives du code.
+    /// Partagé entre PE (`text_base = TEXT_RVA`, `rdata_rva` = RVA de `.rdata`) et
+    /// ELF (`text_base = ELF_TEXT_VADDR`, `rdata_rva` = adresse virtuelle de `.rdata`).
+    fn apply_relocs(
+        &mut self,
+        text_base: usize,
+        rdata_rva: usize,
+        slot_iat: &[usize],
+        str_pool_off: usize,
+        bss_rva: usize,
+    ) -> Result<(), String> {
+        let relocs = self.relocs.clone();
+        for r in relocs {
+            let next_rva = text_base + r.next_insn_offset;
+            let target_rva = match r.target {
+                RelocTarget::IatSlot(slot) => rdata_rva + slot_iat[slot],
+                RelocTarget::StrData(off) => rdata_rva + str_pool_off + off,
+                RelocTarget::BssOff(off) => bss_rva + off,
+                RelocTarget::FlushStdoutHelper => text_base + self.flush_stdout_offset,
+                RelocTarget::PrintStrHelper => text_base + self.print_str_offset,
+                RelocTarget::PrintI64Helper => text_base + self.print_i64_offset,
+                RelocTarget::PrintF64Helper => text_base + self.print_f64_offset,
+                RelocTarget::ArgCountHelper => text_base + self.arg_count_offset,
+                RelocTarget::ArgIntHelper => text_base + self.arg_int_offset,
+                RelocTarget::ArgStrHelper => text_base + self.arg_str_offset,
+                RelocTarget::StrLenHelper => text_base + self.str_len_offset,
+                RelocTarget::StrEqHelper => text_base + self.str_eq_offset,
+                RelocTarget::StrConcatHelper => text_base + self.str_concat_offset,
+                RelocTarget::StrContainsHelper => text_base + self.str_contains_offset,
+                RelocTarget::StrSliceHelper => text_base + self.str_slice_offset,
+                RelocTarget::StrToIntHelper => text_base + self.str_to_int_offset,
+                RelocTarget::IntToStrHelper => text_base + self.int_to_str_offset,
+                RelocTarget::PrintCstrHelper => text_base + self.print_cstr_offset,
+                RelocTarget::FileExistsHelper => text_base + self.file_exists_offset,
+                RelocTarget::DeleteFileHelper => text_base + self.delete_file_offset,
+                RelocTarget::EnvGetHelper => text_base + self.env_get_offset,
+                RelocTarget::InputHelper => text_base + self.input_offset,
+                RelocTarget::ReadFileHelper => text_base + self.read_file_offset,
+                RelocTarget::WriteFileHelper => text_base + self.write_file_offset,
+                RelocTarget::ExpF64Helper => text_base + self.exp_f64_offset,
+                RelocTarget::LnF64Helper => text_base + self.ln_f64_offset,
+                RelocTarget::PowF64Helper => text_base + self.pow_f64_offset,
+                RelocTarget::FloorF64Helper => text_base + self.floor_f64_offset,
+                RelocTarget::SinF64Helper => text_base + self.sin_f64_offset,
+                RelocTarget::CosF64Helper => text_base + self.cos_f64_offset,
+                RelocTarget::StrCmpHelper => text_base + self.str_cmp_offset,
+                RelocTarget::StrFindHelper => text_base + self.str_find_offset,
+                RelocTarget::StrStartsHelper => text_base + self.str_starts_offset,
+                RelocTarget::StrEndsHelper => text_base + self.str_ends_offset,
+                RelocTarget::StrUpperHelper => text_base + self.str_upper_offset,
+                RelocTarget::StrLowerHelper => text_base + self.str_lower_offset,
+                RelocTarget::StrTrimHelper => text_base + self.str_trim_offset,
+                RelocTarget::StrRepeatHelper => text_base + self.str_repeat_offset,
+                RelocTarget::StrCharHelper => text_base + self.str_char_offset,
+                RelocTarget::StrCodeHelper => text_base + self.str_code_offset,
+                RelocTarget::StrFromCodeHelper => text_base + self.str_from_code_offset,
+                RelocTarget::PanicOob => text_base + self.panic_oob_offset,
+                RelocTarget::PanicDiv0 => text_base + self.panic_div0_offset,
+                RelocTarget::PanicAlloc => text_base + self.panic_alloc_offset,
+                RelocTarget::PanicRequires => text_base + self.panic_requires_offset,
+                RelocTarget::CodeOffset(off) => text_base + off,
+                RelocTarget::Fn(name) => {
+                    let off = *self
+                        .fn_offsets
+                        .get(&name)
+                        .ok_or_else(|| format!("Symbole natif introuvable: {}", name))?;
+                    text_base + off
+                }
+            };
+            let disp = (target_rva as i64 - next_rva as i64) as i32;
+            self.code[r.patch_offset..r.patch_offset + 4].copy_from_slice(&disp.to_le_bytes());
+        }
+        Ok(())
+    }
+
+    /// Construit l'exécutable ELF64 x86-64 (Linux) : code + shims syscall en fin de
+    /// code, IAT émulée en `.rdata` (46 adresses absolues : shims kernel32 ou stub
+    /// de repli pour les slots GUI), pool de chaînes, puis `.bss` en mémoire.
+    fn build_elf(mut self) -> Result<Vec<u8>, String> {
+        use crate::elf_linux::*;
+        let shims = append_shims(&mut self.code);
+        for &(patch_offset, bss_off) in &shims.bss_fixups {
+            self.relocs.push(PendingReloc {
+                patch_offset,
+                next_insn_offset: patch_offset + 4,
+                target: RelocTarget::BssOff(bss_off),
+            });
+        }
+        let text_base = ELF_TEXT_VADDR as usize;
+        let text_vsize = self.code.len();
+        let rdata_off = align_up(text_vsize, 16);
+        let rdata_vaddr = text_base + rdata_off;
+        let iat_bytes = TOTAL_IMPORTS * 8;
+        let str_pool_off = iat_bytes;
+        let rdata_len = iat_bytes + self.str_pool.len();
+        let bss_vaddr = rdata_vaddr + align_up(rdata_len.max(1), 16);
+
+        let mut iat = vec![0u64; TOTAL_IMPORTS];
+        for (slot, entry) in iat.iter_mut().enumerate() {
+            let off = if slot < shims.slot_offsets.len() {
+                shims.slot_offsets[slot]
+            } else {
+                shims.fallback_offset
+            };
+            *entry = ELF_TEXT_VADDR + off as u64;
+        }
+        // IAT ELF : une entrée de 8 octets par slot, à l'offset `slot * 8` de `.rdata`.
+        let slot_iat: Vec<usize> = (0..TOTAL_IMPORTS).map(|i| i * 8).collect();
+        self.apply_relocs(text_base, rdata_vaddr, &slot_iat, str_pool_off, bss_vaddr)?;
+        Ok(build_elf(&self.code, &iat, &self.str_pool, LINUX_BSS_SIZE))
+    }
+
     fn build_pe(mut self) -> Result<Vec<u8>, String> {
         let text_raw_off = FILE_ALIGN;
         let text_vsize = self.code.len();
@@ -6704,67 +6880,7 @@ impl<'a> Codegen<'a> {
         let size_of_image = bss_rva + align_up(bss_vsize, SECT_ALIGN);
 
         // Apply all relocations inside `.text` (now that bss_rva is known)
-        let relocs = self.relocs.clone();
-        for r in relocs {
-            let next_rva = TEXT_RVA + r.next_insn_offset;
-            let target_rva = match r.target {
-                RelocTarget::IatSlot(slot) => rdata_rva + slot_iat[slot],
-                RelocTarget::StrData(off) => rdata_rva + str_pool_off + off,
-                RelocTarget::BssOff(off) => bss_rva + off,
-                RelocTarget::FlushStdoutHelper => TEXT_RVA + self.flush_stdout_offset,
-                RelocTarget::PrintStrHelper => TEXT_RVA + self.print_str_offset,
-                RelocTarget::PrintI64Helper => TEXT_RVA + self.print_i64_offset,
-                RelocTarget::PrintF64Helper => TEXT_RVA + self.print_f64_offset,
-                RelocTarget::ArgCountHelper => TEXT_RVA + self.arg_count_offset,
-                RelocTarget::ArgIntHelper => TEXT_RVA + self.arg_int_offset,
-                RelocTarget::ArgStrHelper => TEXT_RVA + self.arg_str_offset,
-                RelocTarget::StrLenHelper => TEXT_RVA + self.str_len_offset,
-                RelocTarget::StrEqHelper => TEXT_RVA + self.str_eq_offset,
-                RelocTarget::StrConcatHelper => TEXT_RVA + self.str_concat_offset,
-                RelocTarget::StrContainsHelper => TEXT_RVA + self.str_contains_offset,
-                RelocTarget::StrSliceHelper => TEXT_RVA + self.str_slice_offset,
-                RelocTarget::StrToIntHelper => TEXT_RVA + self.str_to_int_offset,
-                RelocTarget::IntToStrHelper => TEXT_RVA + self.int_to_str_offset,
-                RelocTarget::PrintCstrHelper => TEXT_RVA + self.print_cstr_offset,
-                RelocTarget::FileExistsHelper => TEXT_RVA + self.file_exists_offset,
-                RelocTarget::DeleteFileHelper => TEXT_RVA + self.delete_file_offset,
-                RelocTarget::EnvGetHelper => TEXT_RVA + self.env_get_offset,
-                RelocTarget::InputHelper => TEXT_RVA + self.input_offset,
-                RelocTarget::ReadFileHelper => TEXT_RVA + self.read_file_offset,
-                RelocTarget::WriteFileHelper => TEXT_RVA + self.write_file_offset,
-                RelocTarget::ExpF64Helper => TEXT_RVA + self.exp_f64_offset,
-                RelocTarget::LnF64Helper => TEXT_RVA + self.ln_f64_offset,
-                RelocTarget::PowF64Helper => TEXT_RVA + self.pow_f64_offset,
-                RelocTarget::FloorF64Helper => TEXT_RVA + self.floor_f64_offset,
-                RelocTarget::SinF64Helper => TEXT_RVA + self.sin_f64_offset,
-                RelocTarget::CosF64Helper => TEXT_RVA + self.cos_f64_offset,
-                RelocTarget::StrCmpHelper => TEXT_RVA + self.str_cmp_offset,
-                RelocTarget::StrFindHelper => TEXT_RVA + self.str_find_offset,
-                RelocTarget::StrStartsHelper => TEXT_RVA + self.str_starts_offset,
-                RelocTarget::StrEndsHelper => TEXT_RVA + self.str_ends_offset,
-                RelocTarget::StrUpperHelper => TEXT_RVA + self.str_upper_offset,
-                RelocTarget::StrLowerHelper => TEXT_RVA + self.str_lower_offset,
-                RelocTarget::StrTrimHelper => TEXT_RVA + self.str_trim_offset,
-                RelocTarget::StrRepeatHelper => TEXT_RVA + self.str_repeat_offset,
-                RelocTarget::StrCharHelper => TEXT_RVA + self.str_char_offset,
-                RelocTarget::StrCodeHelper => TEXT_RVA + self.str_code_offset,
-                RelocTarget::StrFromCodeHelper => TEXT_RVA + self.str_from_code_offset,
-                RelocTarget::PanicOob => TEXT_RVA + self.panic_oob_offset,
-                RelocTarget::PanicDiv0 => TEXT_RVA + self.panic_div0_offset,
-                RelocTarget::PanicAlloc => TEXT_RVA + self.panic_alloc_offset,
-                RelocTarget::PanicRequires => TEXT_RVA + self.panic_requires_offset,
-                RelocTarget::CodeOffset(off) => TEXT_RVA + off,
-                RelocTarget::Fn(name) => {
-                    let off = *self
-                        .fn_offsets
-                        .get(&name)
-                        .ok_or_else(|| format!("Symbole natif introuvable: {}", name))?;
-                    TEXT_RVA + off
-                }
-            };
-            let disp = (target_rva as i64 - next_rva as i64) as i32;
-            self.code[r.patch_offset..r.patch_offset + 4].copy_from_slice(&disp.to_le_bytes());
-        }
+        self.apply_relocs(TEXT_RVA, rdata_rva, &slot_iat, str_pool_off, bss_rva)?;
 
         // Build complete PE32+ file buffer
         let total_file_size = rdata_raw_off + rdata_rsize;
@@ -7363,8 +7479,18 @@ fn collect_float_vars(params: &[Param], body: &[Stmt]) -> std::collections::Hash
     fvars
 }
 
+/// Compile vers l'exécutable natif Windows x86-64 (PE32+, zéro CRT).
 pub fn compile_to_pe(program: &Program) -> Result<Vec<u8>, String> {
-    let mut cg = Codegen::new(program);
+    compile_native(program, false)
+}
+
+/// Compile vers l'exécutable natif Linux x86-64 (ELF64, zéro libc).
+pub fn compile_to_elf(program: &Program) -> Result<Vec<u8>, String> {
+    compile_native(program, true)
+}
+
+fn compile_native(program: &Program, linux: bool) -> Result<Vec<u8>, String> {
+    let mut cg = Codegen::new(program, linux);
     cg.emit_entry_stub();
     cg.emit_flush_stdout_helper();
     cg.emit_print_str_helper();
@@ -7440,5 +7566,9 @@ pub fn compile_to_pe(program: &Program) -> Result<Vec<u8>, String> {
     if need_batteries {
         cg.emit_batteries_helpers();
     }
-    cg.build_pe()
+    if linux {
+        cg.build_elf()
+    } else {
+        cg.build_pe()
+    }
 }

@@ -87,7 +87,14 @@ invalide… (`kora check --json` renvoie un diagnostic ; fuzzing F1–F7 dans
 - **Pas de bac à sable** : `kora.exe` et les exécutables produits ne restreignent ni les
   fichiers, ni le réseau, ni les appels système. N'exécutez que du code `.kora` auquel vous
   faites confiance.
-- **Plateforme** : Windows x86-64 uniquement, API Win32 `*A` (ANSI) ; pas de cible Linux/ELF.
+- **Plateforme** : deux cibles natives x86-64 — Windows (PE32+, API Win32 `*A` ANSI) et Linux
+  (`kora build --target linux`, ELF64 `ET_EXEC` sans libc : appels système directs, ni CRT ni
+  `ld.so`). Sur la cible Linux, la FFI Win32 `win(...)` (user32/gdi32/comdlg32) est refusée à
+  la compilation et il n'y a pas de GUI ; `mem_alloc`/`mem_load*`/`mem_store*`/`fn_addr`/
+  `ptr_str` passent par `mmap`/`munmap`. Les garanties d'exécution ci-dessus (bornes, division,
+  allocation, `requires`, vidage de `stdout`, code `101`) s'appliquent aux deux cibles ; elles
+  sont vérifiées par `tests/test_differential.py` (PE32+, Windows) et `tests/test_linux.py`
+  (ELF64 exécuté sur un noyau Linux, job CI `linux-test`).
 - **Audit** : le projet n'a pas fait l'objet d'un audit de sécurité externe. Les garanties
   ci-dessus sont celles couvertes par la suite de tests du dépôt (voir ci-dessous).
 
