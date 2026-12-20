@@ -1,0 +1,345 @@
+# Kora Ultimate Test: Planetary Giant Impact Simulation (Theia + Proto-Earth)
+# Fixed-point 64-bit N-body + EOS polytropic repulsion + shock heating
+# Parameters grounded in Canup (2004, Icarus), Canup (2012, Science), Cuk & Stewart (2012, Science)
+# Output format (stdout, deterministic integers for exact Kora vs Rust -O3 verification):
+#   Line 1: HEADER  -> N, STEPS, STRIDE, R_EARTH_SCALED, R_ROCHE_SCALED, GAMMA_PERMILLE, ANGLE_DEG, V_RATIO_PERMILLE
+#   Line 2..N+1: INIT_MAT -> material (0=Earth Mantle, 1=Earth Core, 2=Theia Mantle, 3=Theia Core), mass
+#   Per snapshot frame:
+#     STATS -> frame, step, Ek, Ep, Lz, Tmax, M_disk, core_in_disk
+#     N lines -> px, py, vx, vy, temp
+
+fn isqrt(n: i64) -> i64
+    if n <= 0
+        return 0
+    if n < 4
+        return 1
+    let mut x = n
+    let mut y = (x + 1) / 2
+    while y < x
+        x = y
+        y = (x + n / x) / 2
+    return x
+
+fn lcg(s: i64) -> i64
+    let mut x = (s * 1103515245 + 12345) % 2147483647
+    if x < 0
+        x = -x
+    return x
+
+fn abs_i64(x: i64) -> i64
+    if x < 0
+        return -x
+    return x
+
+fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64
+    if x < lo
+        return lo
+    if x > hi
+        return hi
+    return x
+
+# Integer approximation of cos(deg) and sin(deg) scaled by 1000 (0..90 deg)
+# Exact 5th-order Bhaskara/polynomial fit within < 0.2% error
+fn sin_deg_1000(deg: i64) -> i64
+    let d = clamp_i64(deg, 0, 90)
+    let x = d * 1000
+    let num = 4 * d * (180 - d)
+    let den = 40500 - d * (180 - d)
+    if den == 0
+        return 0
+    return (num * 1000) / den
+
+fn cos_deg_1000(deg: i64) -> i64
+    return sin_deg_1000(90 - clamp_i64(deg, 0, 90))
+
+fn main() !io
+    # __PARAMS_START__
+    let n_earth = 132
+    let n_theia = 48
+    let steps = 110
+    let stride = 2
+    let gamma_pm = 140
+    let angle_deg = 45
+    let v_ratio_pm = 1020
+    let core_frac_pm = 325
+    let k_eos_silicate = 26
+    let k_eos_iron = 46
+    let mode_bench = 0
+    # __PARAMS_END__
+    let n = n_earth + n_theia
+    let mut px = vec[i64](n, 0)
+    let mut py = vec[i64](n, 0)
+    let mut vx = vec[i64](n, 0)
+    let mut vy = vec[i64](n, 0)
+    let mut ax = vec[i64](n, 0)
+    let mut ay = vec[i64](n, 0)
+    let mut mass = vec[i64](n, 0)
+    let mut mat = vec[i64](n, 0)
+    let mut temp = vec[i64](n, 0)
+
+    # Physical radii (1000 = 1 R_earth = 6371 km)
+    let r_earth = 950
+    let r_theia = clamp_i64(isqrt((gamma_pm * 1000) / 1) * 950 / 1000, 380, 900)
+    let r_roche = 2900
+    let eps = 165
+    let eps2 = eps * eps
+    let g_force = 680
+
+    # Seeded deterministic hexagonal/spiral packing for Proto-Earth (center left)
+    let mut seed = 421973
+    let earth_x0 = -1050
+    let earth_y0 = 0
+    let core_r_earth = (r_earth * isqrt(core_frac_pm * 1000)) / 1000
+    let golden_angle = 2399
+    let mut idx = 0
+    for i in 0..n_earth
+        # r = r_earth * sqrt((i + 0.5) / n_earth)
+        let rad_num = ((i * 2 + 1) * 1000000) / (n_earth * 2)
+        let rad = (r_earth * isqrt(rad_num)) / 1000
+        # Deterministic pseudo-angle using Fibonacci spiral
+        let ang_idx = (i * golden_angle) % 3600
+        let quad = ang_idx / 900
+        let sub_deg = (ang_idx % 900) / 10
+        let s_raw = sin_deg_1000(sub_deg)
+        let c_raw = cos_deg_1000(sub_deg)
+        let mut sx = c_raw
+        let mut sy = s_raw
+        if quad == 1
+            sx = -s_raw
+            sy = c_raw
+        else
+            if quad == 2
+                sx = -c_raw
+                sy = -s_raw
+            else
+                if quad == 3
+                    sx = s_raw
+                    sy = -c_raw
+        seed = lcg(seed)
+        let jitter = (seed % 21) - 10
+        px[idx] = earth_x0 + (rad * sx) / 1000 + jitter
+        py[idx] = earth_y0 + (rad * sy) / 1000 - jitter
+        if rad <= core_r_earth
+            mat[idx] = 1
+            mass[idx] = 24
+            temp[idx] = 4800
+        else
+            mat[idx] = 0
+            mass[idx] = 10
+            temp[idx] = 1800
+        vx[idx] = 0
+        vy[idx] = 0
+        idx += 1
+
+    # Initial impactor placement with impact parameter b = sin(angle_deg)
+    let r_contact = r_earth + r_theia
+    let sep = r_contact + 1050
+    let sin_b = sin_deg_1000(angle_deg)
+    let cos_b = cos_deg_1000(angle_deg)
+    let b_offset = (r_contact * sin_b) / 1000
+    let theia_x0 = earth_x0 + sep
+    let theia_y0 = earth_y0 + b_offset
+    let core_r_theia = (r_theia * isqrt(core_frac_pm * 1000)) / 1000
+
+    # Escape velocity approximation in scaled units (100x velocity units)
+    let v_esc = 2150
+    let v_imp = (v_esc * v_ratio_pm) / 1000
+    # Slight tangential angle toward proto-Earth
+    let vx_init = -(v_imp * cos_b) / 1000
+    let vy_init = -(v_imp * sin_b) / 3500
+
+    for j in 0..n_theia
+        let rad_num = ((j * 2 + 1) * 1000000) / (n_theia * 2)
+        let rad = (r_theia * isqrt(rad_num)) / 1000
+        let ang_idx = (j * golden_angle + 450) % 3600
+        let quad = ang_idx / 900
+        let sub_deg = (ang_idx % 900) / 10
+        let s_raw = sin_deg_1000(sub_deg)
+        let c_raw = cos_deg_1000(sub_deg)
+        let mut sx = c_raw
+        let mut sy = s_raw
+        if quad == 1
+            sx = -s_raw
+            sy = c_raw
+        else
+            if quad == 2
+                sx = -c_raw
+                sy = -s_raw
+            else
+                if quad == 3
+                    sx = s_raw
+                    sy = -c_raw
+        seed = lcg(seed)
+        let jitter = (seed % 17) - 8
+        px[idx] = theia_x0 + (rad * sx) / 1000 + jitter
+        py[idx] = theia_y0 + (rad * sy) / 1000 - jitter
+        if rad <= core_r_theia
+            mat[idx] = 3
+            mass[idx] = 24
+            temp[idx] = 4200
+        else
+            mat[idx] = 2
+            mass[idx] = 10
+            temp[idx] = 1600
+        vx[idx] = vx_init
+        vy[idx] = vy_init
+        idx += 1
+
+    # Shift to center-of-momentum frame for exact L_z & energy diagnostics
+    let mut m_tot = 0
+    let mut cm_x = 0
+    let mut cm_y = 0
+    let mut cm_vx = 0
+    let mut cm_vy = 0
+    for i in 0..n
+        let mi = mass[i]
+        m_tot += mi
+        cm_x += mi * px[i]
+        cm_y += mi * py[i]
+        cm_vx += mi * vx[i]
+        cm_vy += mi * vy[i]
+    cm_x = cm_x / m_tot
+    cm_y = cm_y / m_tot
+    cm_vx = cm_vx / m_tot
+    cm_vy = cm_vy / m_tot
+    for i in 0..n
+        px[i] -= cm_x
+        py[i] -= cm_y
+        vx[i] -= cm_vx
+        vy[i] -= cm_vy
+
+    # Emit header & initial material array when not in pure bench mode
+    if mode_bench == 0
+        print(n)
+        print(steps)
+        print(stride)
+        print(r_earth)
+        print(r_roche)
+        print(gamma_pm)
+        print(angle_deg)
+        print(v_ratio_pm)
+        for i in 0..n
+            print(mat[i])
+            print(mass[i])
+
+    let mut frame = 0
+    let mut last_hash = 17
+    for step in 0..steps
+        # Reset accelerations
+        for i in 0..n
+            ax[i] = 0
+            ay[i] = 0
+
+        let mut ep = 0
+        # Pairwise O(N^2) self-gravity + EOS repulsion + shock heating
+        for i in 0..n
+            let xi = px[i]
+            let yi = py[i]
+            let vxi = vx[i]
+            let vyi = vy[i]
+            let mi = mass[i]
+            let mati = mat[i]
+            let is_core_i = mati == 1 or mati == 3
+            let mut j = i + 1
+            while j < n
+                let dx = px[j] - xi
+                let dy = py[j] - yi
+                let d2 = dx * dx + dy * dy
+                let r2 = d2 + eps2
+                let r = isqrt(r2)
+                if r > 0
+                    let mj = mass[j]
+                    # Gravitational potential energy (scaled)
+                    ep -= (g_force * mi * mj) / (r + 10)
+                    # Gravitational acceleration magnitude * 100
+                    let fg = (g_force * 100) / r2
+                    let mut fx = (fg * dx) / r
+                    let mut fy = (fg * dy) / r
+
+                    # Short-range polytropic EOS repulsion
+                    let matj = mat[j]
+                    let is_core_j = matj == 1 or matj == 3
+                    let h_cut = 235
+                    if r < h_cut
+                        let overlap = h_cut - r
+                        let mut k_eos = k_eos_silicate
+                        if is_core_i and is_core_j
+                            k_eos = k_eos_iron
+                        let fp = (k_eos * overlap) / (r + 45)
+                        fx -= (fp * dx) / r
+                        fy -= (fp * dy) / r
+
+                        # Shock heating & inelastic damping on approach
+                        let dvx = vx[j] - vxi
+                        let dvy = vy[j] - vyi
+                        let vr = dx * dvx + dy * dvy
+                        if vr < 0
+                            let damp = clamp_i64((-vr) / (r * 36 + 1), 0, 85)
+                            let dfx = (damp * dx) / r
+                            let dfy = (damp * dy) / r
+                            fx -= dfx
+                            fy -= dfy
+                            let dt_heat = clamp_i64(damp * 2, 0, 480)
+                            let ti = temp[i] + dt_heat
+                            let tj = temp[j] + dt_heat
+                            if ti < 18000
+                                temp[i] = ti
+                            if tj < 18000
+                                temp[j] = tj
+
+                    ax[i] += fx * mj
+                    ay[i] += fy * mj
+                    ax[j] -= fx * mi
+                    ay[j] -= fy * mi
+                j += 1
+
+        # Symplectic Euler integration + diagnostics
+        let mut ek = 0
+        let mut lz = 0
+        let mut tmax = 0
+        let mut m_disk = 0
+        let mut core_disk = 0
+
+        for i in 0..n
+            vx[i] += ax[i] / 100
+            vy[i] += ay[i] / 100
+            # Gentle velocity cap for numerical stability
+            vx[i] = clamp_i64(vx[i], -8000, 8000)
+            vy[i] = clamp_i64(vy[i], -8000, 8000)
+            px[i] += vx[i] / 25
+            py[i] += vy[i] / 25
+
+            let mi = mass[i]
+            let v2 = (vx[i] * vx[i] + vy[i] * vy[i]) / 1000
+            ek += (mi * v2) / 2
+            lz += mi * (px[i] * vy[i] - py[i] * vx[i]) / 1000
+            if temp[i] > tmax
+                tmax = temp[i]
+            let dist = isqrt(px[i] * px[i] + py[i] * py[i])
+            if dist > 1450 and dist < 6800
+                m_disk += mi
+                if mat[i] == 1 or mat[i] == 3
+                    core_disk += mi
+
+        # Emit snapshot frame
+        if mode_bench == 0 and (step % stride == 0 or step == steps - 1)
+            print(frame)
+            print(step)
+            print(ek)
+            print(ep)
+            print(lz)
+            print(tmax)
+            print(m_disk)
+            print(core_disk)
+            for i in 0..n
+                print(px[i])
+                print(py[i])
+                print(vx[i])
+                print(vy[i])
+                print(temp[i])
+            frame += 1
+
+        last_hash = (last_hash * 31 + abs_i64(ek + ep + lz + tmax + m_disk + core_disk)) % 1000000007
+
+    if mode_bench != 0
+        print(last_hash)

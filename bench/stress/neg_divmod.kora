@@ -1,0 +1,15 @@
+fn main() !io
+    let mut acc = 0
+    for i in 0..1000000
+        let x = i - 500000
+        acc += x / 3
+        acc += x % 3
+        acc += x / 7
+        acc += x % 7
+        acc += x / 1009
+        acc += x % 1009
+        acc += x / 16
+        acc += x % 16
+        acc += x / 2
+        acc += x % 2
+    print(acc)

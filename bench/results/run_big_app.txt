@@ -1,0 +1,17 @@
+=== BIG APP STRESS (~220 lines, 6 subsystems) ===
+Lang        Time (ms)   Peak RAM   Size (B)  Compile (ms)
+----------------------------------------------------------
+Kora            16.98    3.80 MB     10,240          19.8
+Rust -O3        12.61    5.25 MB    139,264         349.5
+Ratio Kora/Rust time: 1.35x | compile speedup: 17.6x | size ratio: 13.6x
+
+Output verification:
+  heapsort_40k  : MATCH (kora=118176288 rust=118176288)
+  dp_grid_250   : MATCH (kora=3742 rust=3742)
+  dijkstra_220  : MATCH (kora=190546 rust=190546)
+  stats_80k     : MATCH (kora=292467390 rust=292467390)
+  state_100k    : MATCH (kora=7607511 rust=7607511)
+  ack_3_8       : MATCH (kora=2045 rust=2045)
+  final_hash    : MATCH (kora=894328891 rust=894328891)
+
+OVERALL: 7/7 EXACT MATCH

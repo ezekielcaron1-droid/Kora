@@ -1,0 +1,18 @@
+# Build du compilateur (Rust)
+/kora/target/
+
+# Binaires générés par les benchmarks et les exemples
+/build/
+*.pdb
+
+# Python
+__pycache__/
+*.pyc
+
+# Divers
+.DS_Store
+Thumbs.db
+*.tmp
+
+# Archive de distribution generee par scripts/package.ps1
+/release/

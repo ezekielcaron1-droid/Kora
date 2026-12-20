@@ -1,0 +1,21 @@
+fn matmul_checksum(n: i64) -> i64
+    let a = vec[i64](n * n, 0)
+    let b = vec[i64](n * n, 0)
+    let mut c = vec[i64](n * n, 0)
+    for i in 0..n
+        for j in 0..n
+            a[i * n + j] = (i * 3 + j * 7 + 1) % 97
+            b[i * n + j] = (i * 5 + j * 2 + 3) % 89
+    for i in 0..n
+        for j in 0..n
+            let mut acc = 0
+            for k in 0..n
+                acc += a[i * n + k] * b[k * n + j]
+            c[i * n + j] = acc
+    let mut sum = 0
+    for i in 0..n * n
+        sum = (sum + c[i] * ((i % 13) + 1)) % 1000000007
+    return sum
+
+fn main() !io
+    print(matmul_checksum(120))

@@ -1,0 +1,186 @@
+# Recode natif en Kora de :
+#   C:\IA\Cortex_graine_cellules\cortex\calculateur_capacites.py
+#
+# Calcule en virgule fixe 64 bits (SCALE = 1_000_000) :
+#   1. Loi d'echelle fractale CORTEX : L(S) = L_opt + (L_init - L_opt) * (1 + S / S0)^(-gamma)
+#   2. Emergence logistique de phase : Cap(L) = 100 / (1 + exp((L - L_50) / sigma))
+#   3. Score global pondere sur les 6 capacites cognitives
+#   4. Feuille de route complete pour les 2 profils (ameliore & ancien)
+#
+# Note : Kora V0.1 n'ayant pas encore les flottants SSE2, ln/exp/pow sont
+#        implementes en pur i64 avec reduction d'intervalle + serie de Taylor.
+
+fn scale_val() -> i64
+    return 1000000
+
+fn ln2_fp() -> i64
+    return 693147
+
+# exp(x) en virgule fixe (SCALE = 1_000_000)
+# Exact a ~10^-5 pres sur [-12, +12]
+fn exp_fp(x_in: i64) -> i64
+    let sc = 1000000
+    let ln2 = 693147
+    if x_in == 0
+        return sc
+    if x_in < -12000000
+        return 0
+    if x_in > 12000000
+        return 162754791000
+
+    let mut neg = 0
+    let mut x = x_in
+    if x < 0
+        neg = 1
+        x = -x
+
+    # Reduction : x = k * ln(2) + r, avec r dans [0, ln(2)[
+    let k = x / ln2
+    let r = x - k * ln2
+
+    # Serie de Taylor pour exp(r) (12 termes)
+    let mut sum = sc
+    let mut term = sc
+    let mut i = 1
+    while i <= 12
+        term = (term * r) / (i * sc)
+        sum += term
+        i += 1
+
+    # Multiplication par 2^k
+    let mut res = sum
+    let mut j = 0
+    while j < k
+        res = res * 2
+        j += 1
+
+    if neg == 1
+        if res == 0
+            return 0
+        return (sc * sc) / res
+    return res
+
+# ln(x) en virgule fixe (SCALE = 1_000_000) pour x > 0
+fn ln_fp(x_in: i64) -> i64
+    let sc = 1000000
+    let ln2 = 693147
+    if x_in <= 0
+        return 0
+
+    let mut x = x_in
+    let mut k = 0
+    while x >= 2000000
+        x = x / 2
+        k += 1
+    while x < 1000000
+        x = x * 2
+        k -= 1
+
+    # t = (x - 1) / (x + 1), |t| <= 1/3
+    let num = x - sc
+    let den = x + sc
+    let t = (num * sc) / den
+    let t2 = (t * t) / sc
+
+    # ln(x) = 2 * (t + t^3/3 + t^5/5 + ... + t^13/13)
+    let mut p = t
+    let mut acc = t
+    let mut d = 3
+    while d <= 13
+        p = (p * t2) / sc
+        acc += p / d
+        d += 2
+
+    return k * ln2 + 2 * acc
+
+# Loi d'echelle fractale : L(S) = L_opt + (L_init - L_opt) * (1 + S / S0)^(-gamma)
+fn formule_loss_fp(step: i64, s0: i64, gamma_fp: i64, l_opt_fp: i64) -> i64
+    let sc = 1000000
+    let l_init = 10373652 # ln(32005) * 1e6
+    if step <= 0
+        return l_init
+    # base = (1 + step / s0) * 1e6
+    let base_fp = sc + (step * sc) / s0
+    let ln_base = ln_fp(base_fp)
+    let exponent = -((ln_base * gamma_fp) / sc)
+    let factor = exp_fp(exponent)
+    return l_opt_fp + ((l_init - l_opt_fp) * factor) / sc
+
+# Emergence logistique : Cap(L) = 100 / (1 + exp((L - L_50) / sigma))
+# Retourne en dixiemes de pourcent (ex: 954 => 95.4%)
+fn capacite_pm10(loss_fp: i64, l50_fp: i64, sigma_fp: i64) -> i64
+    let sc = 1000000
+    let exp_arg = ((loss_fp - l50_fp) * sc) / sigma_fp
+    if exp_arg > 11000000
+        return 0
+    if exp_arg < -11000000
+        return 1000
+    let e = exp_fp(exp_arg)
+    let denom = sc + e
+    return (1000 * sc) / denom
+
+fn evaluer_profil(step: i64, is_ameliore: i64) !io
+    let mut s0 = 950
+    let mut gamma_fp = 460000
+    let mut l_opt_fp = 1650000
+    if is_ameliore == 0
+        s0 = 1200
+        gamma_fp = 380000
+        l_opt_fp = 1920000
+
+    let loss_fp = formule_loss_fp(step, s0, gamma_fp, l_opt_fp)
+
+    # Paliers (l50_fp, sigma_fp, poids_pct)
+    let mut c1 = 0
+    let mut c2 = 0
+    let mut c3 = 0
+    let mut c4 = 0
+    let mut c5 = 0
+    let mut c6 = 0
+    if is_ameliore == 1
+        c1 = capacite_pm10(loss_fp, 5200000, 650000)
+        c2 = capacite_pm10(loss_fp, 3900000, 450000)
+        c3 = capacite_pm10(loss_fp, 3200000, 380000)
+        c4 = capacite_pm10(loss_fp, 2850000, 320000)
+        c5 = capacite_pm10(loss_fp, 2500000, 280000)
+        c6 = capacite_pm10(loss_fp, 2150000, 220000)
+    else
+        c1 = capacite_pm10(loss_fp, 5200000, 650000)
+        c2 = capacite_pm10(loss_fp, 3800000, 450000)
+        c3 = capacite_pm10(loss_fp, 2900000, 350000)
+        c4 = capacite_pm10(loss_fp, 2450000, 280000)
+        c5 = capacite_pm10(loss_fp, 2150000, 220000)
+        c6 = capacite_pm10(loss_fp, 1950000, 180000)
+
+    # Poids : 15%, 20%, 20%, 15%, 15%, 15%
+    let global_pm10 = (c1 * 15 + c2 * 20 + c3 * 20 + c4 * 15 + c5 * 15 + c6 * 15) / 100
+
+    # Format compact deterministe : step, loss*1000, c1..c6 (x10 %), global (x10 %)
+    print(step)
+    print(loss_fp / 1000)
+    print(c1)
+    print(c2)
+    print(c3)
+    print(c4)
+    print(c5)
+    print(c6)
+    print(global_pm10)
+
+fn main() !io
+    let mut steps = vec[i64](8, 0)
+    steps[0] = 70000
+    steps[1] = 80000
+    steps[2] = 100000
+    steps[3] = 125000
+    steps[4] = 150000
+    steps[5] = 200000
+    steps[6] = 300000
+    steps[7] = 500000
+
+    print("=== CORTEX KORA (Profil: Nouveau Corpus 1B Ameliore) ===")
+    for i in 0..8
+        evaluer_profil(steps[i], 1)
+
+    print("=== CORTEX KORA (Profil: Ancien Corpus brut) ===")
+    for i in 0..8
+        evaluer_profil(steps[i], 0)

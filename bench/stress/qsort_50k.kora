@@ -1,0 +1,49 @@
+fn qsort_checksum(n: i64) -> i64
+    let mut arr = vec[i64](n, 0)
+    let mut s = 987654321
+    for i in 0..n
+        s = (s * 1664525 + 1013904223) % 1000000007
+        if s < 0
+            s = -s
+        arr[i] = s % 1000000
+    let mut stack_lo = vec[i64](n, 0)
+    let mut stack_hi = vec[i64](n, 0)
+    let mut top = 0
+    stack_lo[top] = 0
+    stack_hi[top] = n - 1
+    top += 1
+    while top > 0
+        top -= 1
+        let lo = stack_lo[top]
+        let hi = stack_hi[top]
+        if lo >= hi
+            continue
+        let pivot = arr[(lo + hi) / 2]
+        let mut i = lo
+        let mut j = hi
+        while i <= j
+            while arr[i] < pivot
+                i += 1
+            while arr[j] > pivot
+                j -= 1
+            if i <= j
+                let tmp = arr[i]
+                arr[i] = arr[j]
+                arr[j] = tmp
+                i += 1
+                j -= 1
+        if lo < j
+            stack_lo[top] = lo
+            stack_hi[top] = j
+            top += 1
+        if i < hi
+            stack_lo[top] = i
+            stack_hi[top] = hi
+            top += 1
+    let mut sum = 0
+    for i in 0..n
+        sum = (sum + arr[i] * ((i % 97) + 1)) % 1000000007
+    return sum
+
+fn main() !io
+    print(qsort_checksum(50000))

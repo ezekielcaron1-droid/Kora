@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compiler le compilateur Kora (Rust)
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path kora/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          Copy-Item kora/target/release/kora.exe bin/kora.exe -Force
+
+      - name: Compiler les exemples
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem examples/*.kora) {
+            if ($f.Name -eq 'bad_effect.kora') { continue }   # exemple d'erreur volontaire (E0312)
+            $out = Join-Path $env:TEMP "$($f.BaseName).exe"
+            .\bin\kora.exe build $f.FullName -o $out
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Tests batteries (natif + VM)
+        shell: pwsh
+        run: |
+          python tests/test_batteries.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Audit securite et fuzzing
+        shell: pwsh
+        run: |
+          python tests/security_audit.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Benchmarks Grand Slam + stress
+        shell: pwsh
+        run: |
+          python bench/run_bench.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python bench/run_stress.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publier le compilateur (artefact telechargeable)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kora-win64
+          path: bin/kora.exe

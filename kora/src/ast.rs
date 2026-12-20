@@ -1,0 +1,282 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub line: usize,
+    pub col: usize,
+    pub end_col: usize,
+}
+
+impl Span {
+    pub fn new(line: usize, col: usize, end_col: usize) -> Self {
+        Self { line, col, end_col }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Type {
+    I64,
+    F32,
+    F64,
+    Bool,
+    Str,
+    Unit,
+    Named(String),
+    Table(String),
+    Array(Box<Type>),
+    Unknown,
+}
+
+impl Type {
+    pub fn to_kora(&self) -> String {
+        match self {
+            Type::I64 => "i64".to_string(),
+            Type::F32 => "f32".to_string(),
+            Type::F64 => "f64".to_string(),
+            Type::Bool => "bool".to_string(),
+            Type::Str => "str".to_string(),
+            Type::Unit => "unit".to_string(),
+            Type::Named(n) => n.clone(),
+            Type::Table(n) => format!("table[{}]", n),
+            Type::Array(inner) => format!("vec[{}]", inner.to_kora()),
+            Type::Unknown => "?".to_string(),
+        }
+    }
+
+    pub fn is_float(&self) -> bool {
+        matches!(self, Type::F32 | Type::F64)
+    }
+
+    #[allow(dead_code)]
+    pub fn is_numeric(&self) -> bool {
+        matches!(self, Type::I64 | Type::F32 | Type::F64)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Effect {
+    Io,
+    Alloc,
+    Mut,
+}
+
+impl Effect {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Effect::Io => "io",
+            Effect::Alloc => "alloc",
+            Effect::Mut => "mut",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Program {
+    pub structs: Vec<StructDef>,
+    pub functions: Vec<FnDef>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StructDef {
+    pub name: String,
+    pub fields: Vec<FieldDef>,
+    pub span: Span,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct FieldDef {
+    pub name: String,
+    pub ty: Type,
+    pub span: Span,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub is_mut: bool,
+    pub name: String,
+    pub ty: Type,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct FnDef {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub ret_ty: Type,
+    pub effects: Vec<Effect>,
+    pub requires: Vec<Expr>,
+    pub body: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub enum Stmt {
+    Let {
+        is_mut: bool,
+        name: String,
+        ty: Option<Type>,
+        value: Expr,
+        span: Span,
+    },
+    Assign {
+        target: AssignTarget,
+        op: AssignOp,
+        value: Expr,
+        span: Span,
+    },
+    If {
+        cond: Expr,
+        then_body: Vec<Stmt>,
+        else_body: Vec<Stmt>,
+        span: Span,
+    },
+    While {
+        cond: Expr,
+        body: Vec<Stmt>,
+        span: Span,
+    },
+    ForRange {
+        var: String,
+        start: Expr,
+        end: Expr,
+        body: Vec<Stmt>,
+        span: Span,
+    },
+    ForIn {
+        var: String,
+        iter: Expr,
+        body: Vec<Stmt>,
+        span: Span,
+    },
+    Region {
+        name: String,
+        body: Vec<Stmt>,
+        span: Span,
+    },
+    Return {
+        value: Option<Expr>,
+        span: Span,
+    },
+    Expr {
+        expr: Expr,
+        span: Span,
+    },
+    Break(Span),
+    Continue(Span),
+}
+
+#[derive(Debug, Clone)]
+pub enum AssignTarget {
+    Var(String),
+    Field(String, String),
+    Index(String, Expr),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignOp {
+    Assign,
+    AddAssign,
+    SubAssign,
+    MulAssign,
+    DivAssign,
+}
+
+#[derive(Debug, Clone)]
+pub enum Expr {
+    Int(i64, Span),
+    Float(f64, Span),
+    Bool(bool, Span),
+    Str(String, Span),
+    Var(String, Span),
+    Unary {
+        op: UnOp,
+        rhs: Box<Expr>,
+        span: Span,
+    },
+    Binary {
+        op: BinOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+        span: Span,
+    },
+    Call {
+        name: String,
+        args: Vec<Expr>,
+        span: Span,
+    },
+    Field {
+        obj: Box<Expr>,
+        field: String,
+        span: Span,
+    },
+    Index {
+        obj: Box<Expr>,
+        index: Box<Expr>,
+        span: Span,
+    },
+    Cast {
+        expr: Box<Expr>,
+        ty: Type,
+        span: Span,
+    },
+    TableNew {
+        struct_name: String,
+        count: Box<Expr>,
+        span: Span,
+    },
+    VecNew {
+        elem_ty: Type,
+        count: Box<Expr>,
+        init: Box<Expr>,
+        span: Span,
+    },
+}
+
+impl Expr {
+    pub fn span(&self) -> Span {
+        match self {
+            Expr::Int(_, s)
+            | Expr::Float(_, s)
+            | Expr::Bool(_, s)
+            | Expr::Str(_, s)
+            | Expr::Var(_, s)
+            | Expr::Unary { span: s, .. }
+            | Expr::Binary { span: s, .. }
+            | Expr::Call { span: s, .. }
+            | Expr::Field { span: s, .. }
+            | Expr::Index { span: s, .. }
+            | Expr::Cast { span: s, .. }
+            | Expr::TableNew { span: s, .. }
+            | Expr::VecNew { span: s, .. } => *s,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+}

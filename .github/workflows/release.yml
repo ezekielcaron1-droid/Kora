@@ -1,0 +1,50 @@
+name: Release
+
+# Poussez un tag de la forme v0.1.0 pour creer une release GitHub avec l'archive Windows.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Construire le compilateur
+        shell: pwsh
+        run: |
+          .\scripts\build.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Tests
+        shell: pwsh
+        run: |
+          python tests/test_batteries.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/security_audit.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Fabriquer l'archive de distribution
+        shell: pwsh
+        run: |
+          .\scripts\package.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Creer la release GitHub
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.zip
+            release/*.sha256
+            bin/kora.exe
+          generate_release_notes: true

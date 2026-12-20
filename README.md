@@ -1,0 +1,347 @@
+# Kora
+
+**Le langage compilé, sûr et ultra-léger — avec un backend x86-64 écrit de zéro, sans CRT.**
+
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/version-v0.1.0-blue.svg)](CHANGELOG.md)
+[![Plateforme](https://img.shields.io/badge/plateforme-Windows%20x86--64-lightgrey.svg)](#prérequis)
+[![Dépendances](https://img.shields.io/badge/dépendances-aucune-brightgreen.svg)](kora/Cargo.toml)
+[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-blue.svg)](.github/workflows/ci.yml)
+
+Kora est un petit langage de programmation compilé, à la syntaxe indentée proche de
+Python, qui produit des exécutables **Windows x86-64 natifs de 2 à 10 Ko**, sans runtime,
+sans CRT et sans bibliothèque externe. Son compilateur (Rust, zéro dépendance) embarque un
+**backend PE32+ fait main**, une **VM** pour le prototypage, une analyse d'**effets** et
+une **FFI Win32** pour appeler directement l'API Windows (fenêtres, contrôles, dialogues,
+callbacks).
+
+| | Kora | Rust `-O3` | Python 3.11 |
+| :--- | :---: | :---: | :---: |
+| `fib(38)` | **47,95 ms** | 96,06 ms | 5 284 ms |
+| Taille d'un `hello.exe` | **2 048 o** | 130 048 o | — |
+| RAM d'un `hello` | **2,64 Mo** | 3,60 Mo | 8,80 Mo |
+| Compilation d'un `hello` | **10,8 ms** | 157,1 ms | interprété |
+
+---
+
+## Téléchargement rapide
+
+Aucune installation, aucun runtime : un `.exe` Windows x86-64 et c'est tout.
+
+| Ce que vous voulez | Comment |
+| :--- | :--- |
+| **Le compilateur** | [bin/kora.exe](https://github.com/ezekielcaron1-droid/Kora/raw/main/bin/kora.exe) (~840 Ko, Windows x86-64) — ou en PowerShell : `irm https://github.com/ezekielcaron1-droid/Kora/raw/main/bin/kora.exe -OutFile kora.exe` |
+| **Tout le dépôt en un zip** | [Kora-main.zip](https://github.com/ezekielcaron1-droid/Kora/archive/refs/heads/main.zip) |
+| **Téléchargement + extraction en une ligne** | `irm https://raw.githubusercontent.com/ezekielcaron1-droid/Kora/main/scripts/download.ps1 \| iex` (crée `.\Kora-main\`) |
+| **Archive de distribution** | `release/Kora-v0.1.0-win64.zip` (+ `.sha256`), générée par `.\scripts\package.ps1` et jointe aux [releases](../../releases) |
+| **Binaires compilés par la CI** | Onglet **Actions** → dernier run → artefact `Kora-win64` |
+
+> Astuce : une fois `kora.exe` téléchargé, `.\kora.exe build mon_prog.kora -o mon_prog.exe` produit un exécutable natif autonome.
+
+## Démarrage express
+
+```powershell
+# 1. Télécharger le compilateur (ou cloner le dépôt et utiliser .\bin\kora.exe)
+irm https://github.com/ezekielcaron1-droid/Kora/raw/main/bin/kora.exe -OutFile kora.exe
+
+# 2. Écrire un programme
+@'
+fn main() !io
+    print("Bonjour, Kora !")
+'@ | Set-Content hello.kora -Encoding ascii
+
+# 3. Compiler en PE32+ natif (2 048 octets) et exécuter
+.\kora.exe build hello.kora -o hello.exe
+.\hello.exe
+
+# Ou exécuter directement via la VM
+.\kora.exe run hello.kora
+```
+
+Depuis un clone du dépôt, `.\bin\kora.exe` est déjà prêt à l'emploi.
+
+## Le langage en 60 secondes
+
+```kora
+# Commentaire. Indentation : 4 espaces.
+
+fn fib(n: i64) -> i64          # fonction pure (pas de !io)
+    if n <= 1
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+fn count_primes(limit: i64) -> i64
+    let mut is_prime = vec[i64](limit, 1)   # tableau dynamique, libéré automatiquement
+    is_prime[0] = 0
+    is_prime[1] = 0
+    let mut p = 2
+    while p * p < limit
+        if is_prime[p] == 1
+            let mut m = p * p
+            while m < limit
+                is_prime[m] = 0
+                m += p
+        p += 1
+    let mut count = 0
+    for i in 2..limit                        # borne de fin exclue
+        if is_prime[i] == 1
+            count += 1
+    return count
+
+fn main() !io                  # !io : cette fonction peut imprimer / lire
+    print(fib(38))             # 39088169
+    print(count_primes(1000000))   # 78498
+```
+
+### Structures de données : `vec` et `table` (SoA)
+
+```kora
+type Point
+    x: i64
+    y: i64
+
+fn main() !io
+    # Table = Struct-of-Arrays : chaque champ est un vec[i64] de même longueur
+    let mut xs = vec[i64](3, 0)
+    let mut ys = vec[i64](3, 0)
+    for i in 0..3
+        xs[i] = i
+        ys[i] = i * 10
+    xs[1] += 5
+    print(xs[1])               # 6
+    print(ys[2])               # 20
+```
+
+### Effets : les fonctions pures sont la norme
+
+Une fonction sans annotation d'effet ne peut ni imprimer, ni allouer, ni modifier son
+environnement. `!io`, `!alloc`, `!mut` déclarent ce qu'elle fait, et le compilateur le
+vérifie (`E0312`). Voir [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LANGAGE.md).
+
+### Win32 directement dans le langage
+
+```kora
+fn main() !io
+    # Boîte de message Windows : aucun crate, aucun bindgen, aucun C
+    win("MessageBoxA", 0, "Bonjour depuis Kora !", "Kora", 0)
+```
+
+`win("Nom", args...)` résout la fonction **à la compilation** dans la table d'imports
+(`kernel32`, `user32`, `gdi32`, `comdlg32`), n'importe que les fonctions réellement
+utilisées et passe le binaire en sous-système Windows (GUI) automatiquement. Les
+fonctions Kora suivent l'ABI Windows x64 et peuvent être passées en callbacks (`WNDPROC`).
+La liste complète est dans [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LANGAGE.md) et
+[docs/07-WIN32-FFI.md](docs/07-WIN32-FFI.md).
+
+## Ce que Kora sait faire (V0.1.0)
+
+| Domaine | Détail |
+| :--- | :--- |
+| **Syntaxe** | Indentation 4 espaces, `#` commentaires, `fn`, `let` / `let mut`, `if` / `elif` / `else`, `while`, `for i in a..b`, `for p in table`, `break`, `continue`, `return`, `region` |
+| **Types** | `i64`, `f64`, `f32`, `bool`, `str`, `unit`, `vec[T]`, `table[T]`, `type Nom` (structures), conversion `as` |
+| **Effets** | Fonctions pures par défaut ; `!io`, `!alloc`, `!mut` déclarés et vérifiés |
+| **Opérateurs** | Arithmétique, comparaisons, `and` / `or` / `not`, bit à bit `& \| ^ << >>`, `+= -= *= /=`, littéraux décimaux / `0x` / `0b` / `0o` / scientifiques |
+| **Chaînes** | `+`, `*`, comparaisons, `\n \r \t \0 \" \\`, 11 builtins (`str_find`, `str_starts_with`, `str_ends_with`, `str_cmp`, `str_upper`, `str_lower`, `str_trim`, `str_repeat`, `str_char`, `str_code`, `str_from_code`) |
+| **Builtins** | `print`, `len`, `min`, `max`, `abs`, math (`sqrt`, `sin`, `cos`, `exp`, `ln`, `pow`…), `vec[T](n, val)` |
+| **Sûreté** | Vérification des bornes à l'exécution, division/modulo par zéro, allocation invalide → message clair, code de sortie 101 |
+| **Mémoire** | Pas de ramasse-miettes : `vec` / `table` libérés en fin de portée (`VirtualFree`), tampon `stdout` de 16 Ko, helpers runtime émis seulement si utilisés |
+| **Natif** | x86-64 PE32+ sans CRT, allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 |
+| **Outils** | `kora build`, `kora run` (VM à parité), `kora check`, `kora cost`, `kora ast`, `kora fmt`, sortie `--json` pour les IA |
+
+## Benchmarks
+
+Mesures reproductibles du 20 décembre 2026 (Windows x86-64, `rustc -C opt-level=3`,
+Python 3.11), refaites depuis ce dépôt avec `bin/kora.exe`. **Toutes les sorties sont
+comparées** (aucun benchmark n'est déclaré bon sans vérification de son résultat).
+Tables complètes, méthodologie et historique : [BENCHMARKS.md](BENCHMARKS.md) ; sorties
+brutes : [`bench/results/`](bench/results/).
+
+### Grand Slam — 6/6 devant Rust `-O3` et Python 3.11
+
+| Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust | Kora vs Python | RAM Kora / Rust | Taille Kora / Rust (o) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `hello` | **3,46** | 5,39 | 24,82 | **0,64×** | 7,2× | **2,64** / 3,60 Mo | **2 048** / 130 048 |
+| `fib(38)` | **47,95** | 96,06 | 5 284,23 | **0,50×** | 110,2× | **2,64** / 3,60 Mo | **2 048** / 130 560 |
+| `sum_50M` | **4,10** | 5,54 | 3 369,80 | **0,74×** | 821,9× | **2,64** / 3,61 Mo | **2 048** / 130 560 |
+| `sieve_1M` | **6,18** | 11,18 | 176,16 | **0,55×** | 28,5× | **3,52** / 10,78 Mo | **2 560** / 131 072 |
+| `collatz_200k` | **16,09** | 23,14 | 1 352,66 | **0,70×** | 84,1× | **2,64** / 3,61 Mo | **2 048** / 130 560 |
+| `particles_1M x100` | **92,59** | 141,77 | 25 208,7* | **0,65×** | 272,3× | **17,87** / 18,45 Mo | **2 048** / 130 560 |
+
+Compilation moyenne : **8,9 à 18,4 ms** pour Kora contre **157 à 202 ms** pour Rust (`-O3`).
+*\* Python `particles_1M x100` extrapolé depuis 1 pas × 100.*
+
+### Benchmarks académiques (CLBG / SciMark) — 5/5 `MATCH`
+
+| Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust | Kora vs Python |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| CLBG spectral-norm (N=1000) | 52,34 | 52,31 | 6 049,3 | 1,00× | 115,6× |
+| CLBG mandelbrot (1200×1200) | 94,38 | 86,70 | 8 268,8 | 1,09× | 87,6× |
+| CLBG fannkuch-redux (N=9) | 27,00 | 19,91 | 877,5 | 1,36× | 32,5× |
+| SciMark 2.0 SOR | 27,88 | 19,21 | 1 216,4 | 1,45× | 43,6× |
+| SciMark 2.0 MonteCarlo (2M) | 24,26 | 21,22 | 992,4 | 1,14× | 40,9× |
+
+### Benchmarks étendus — 8/8 `MATCH`
+
+| Benchmark | Kora (ms) | Rust `-O3` (ms) | Python 3.11 (ms) | Kora / Rust | Kora vs Python |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| CLBG nbody (2M steps) | 240,27 | 128,59 | 21 984,7 | 1,87× | 91,5× |
+| FFT radix-2 (1024 ×100) | 9,46 | 9,46 | 642,7 | 1,00× | 67,9× |
+| LU dense (100³ ×60) | 35,51 | 13,20 | 2 468,3 | 2,69× | 69,5× |
+| Sparse matvec (200k ×100) | 31,54 | 21,09 | 4 166,4 | 1,50× | 132,1× |
+| Matmul f64 (256³) | 25,19 | 10,87 | 1 892,3 | 2,32× | 75,1× |
+| Quicksort 200k i64 | 19,78 | 10,81 | 144,8 | 1,83× | 7,3× |
+| Sieve 5M | 16,40 | 12,91 | 56,7 | 1,27× | 3,5× |
+| N-Queens 12 | 41,11 | 40,30 | 856,3 | 1,02× | 20,8× |
+
+### Stress, vrai coding et application complète
+
+| Test | Kora (ms) | Rust `-O3` (ms) | Kora / Rust | Verdict |
+| :--- | :---: | :---: | :---: | :---: |
+| `matmul_120` | **6,40** | 6,66 | **0,96×** | MATCH |
+| `qsort_50k` | **7,15** | 9,38 | **0,76×** | MATCH |
+| `ackermann_3_9` (récursion profonde) | 31,50 | 15,11 | 2,08× | MATCH |
+| `neg_divmod_1M` | 9,30 | 9,13 | 1,02× | MATCH |
+| `big_vec_5M` (40 Mo) | 25,53 | 21,98 | 1,16× | MATCH |
+| `abi_4args_50k` (appels terminaux) | **4,69** | 5,36 | **0,88×** | MATCH |
+| `hash_lcg_5M` | 30,61 | 28,85 | 1,06× | MATCH |
+| `sort_12k` | 35,94 | 19,28 | 1,86× | MATCH |
+| `bsearch_500k` | 63,66 | 62,92 | 1,01× | MATCH |
+| Big app (~220 lignes, 6 sous-systèmes) | 16,98 | 12,61 | 1,35× | EXACT MATCH |
+
+**À retenir**
+
+- **6/6 victoires** contre Rust `-O3` sur le Grand Slam ; **4/6** en stress ; spectral-norm,
+  FFT à égalité ; N-Queens à 1,02×.
+- **RAM** : toujours moins que Rust (2,64 Mo de base contre 3,60 Mo ; jusqu'à **-28 %** sur
+  l'application complète).
+- **Taille** : 2 à 10 Ko contre 128 à 140 Ko pour Rust — **13× à 65× plus petit**.
+- **Compilation** : 9 à 20 ms contre 157 à 350 ms pour Rust — **10× à 25× plus rapide**.
+- **Face à Python** : de 3,5× à 822× plus rapide, la plupart des charges entre 30× et 150×.
+- L'application multi-fonctions (~220 lignes : heapsort 40k, grille DP 250, Dijkstra 220,
+  stats 80k, machine à états 100k, Ackermann(3,8), hash) donne une sortie **identique octet
+  pour octet** à Rust en **10 240 octets** contre 139 264.
+
+## Structure du dépôt
+
+```text
+Kora/
+├── README.md, LICENSE (MIT), CHANGELOG.md, CONTRIBUTING.md, BENCHMARKS.md
+├── build.bat, test.bat              # raccourcis Windows (build / tests)
+├── bin/                             # binaire prêt à l'emploi (kora.exe)
+├── kora/                            # compilateur écrit en Rust (0 dépendance)
+│   ├── Cargo.toml, Cargo.lock, README.md
+│   └── src/  lexer.rs  parser.rs  sema.rs  vm.rs  x64_pe.rs  fmt.rs  ast.rs  json.rs  main.rs
+├── apps/
+│   ├── calculateur_capacites.kora   # calculs en virgule fixe i64
+│   └── calculateur_capacites_v2.kora
+├── examples/                        # hello, fib, sieve, collatz, particles, sum_loop, bad_effect
+├── docs/                            # 01 à 08 : vision, architecture, design, roadmap, décisions,
+│                                    #   batteries, Win32 FFI, référence du langage
+├── tests/
+│   ├── test_batteries.py            # 11 programmes natif + VM comparés à Python, panics
+│   └── security_audit.py            # 16 cas : attaques mémoire, contournement d'effet, entrées malformées
+├── bench/
+│   ├── run_bench.py                 # Grand Slam (Kora / Rust / Python)
+│   ├── run_academic_bench.py        # CLBG / SciMark
+│   ├── run_more_bench.py            # nbody, FFT, LU, matmul, tri, N-Queens…
+│   ├── run_stress.py, run_big_app.py, run_real_coding.py
+│   ├── planet_collision/            # collision Terre–Théia + interface web interactive
+│   ├── results/                     # sorties brutes de la dernière passe
+│   └── stress/, real_coding/, *.kora, *.rs, *.py
+├── scripts/
+│   ├── build.ps1                    # cargo build + copie vers bin\kora.exe
+│   ├── test.ps1                     # tests (-Bench, -All pour les benchmarks)
+│   ├── package.ps1                  # release\Kora-v0.1.0-win64.zip + .sha256
+│   └── download.ps1                 # télécharge et extrait le dépôt
+├── release/                         # archive générée (non versionnée)
+└── .github/workflows/
+    ├── ci.yml                       # build + exemples + tests + benchmarks + artefact
+    └── release.yml                  # sur tag v* : tests + archive + release GitHub
+```
+
+## Compiler, tester, modifier
+
+**Prérequis pour compiler depuis les sources** : Windows x86-64, [Rust](https://rustup.rs)
+(`cargo`), [Python 3.10+](https://www.python.org/downloads/) pour les tests. Aucun
+compilateur C. Sans Rust, `bin\kora.exe` fonctionne immédiatement.
+
+```powershell
+.\build.bat          # cargo build --release + copie vers bin\kora.exe
+.\test.bat           # batteries + audit sécurité
+.\test.bat -Bench    # ajoute les 6 suites de benchmarks (nécessite rustc)
+.\scripts\package.ps1   # fabrique release\Kora-v0.1.0-win64.zip (+ SHA256)
+```
+
+Ou avec cargo directement :
+
+```powershell
+cargo build --release --manifest-path .\kora\Cargo.toml   # -> kora\target\release\kora.exe
+.\kora\target\release\kora.exe build examples\hello.kora -o hello.exe
+```
+
+Les tests et benchmarks cherchent le compilateur dans `kora\target\release\kora.exe`, puis
+à défaut dans `bin\kora.exe`. **Lancez-les depuis la racine du dépôt** :
+
+```powershell
+python tests\test_batteries.py        # 11/11 attendu
+python tests\security_audit.py        # 16 cas, rc=0 attendu
+python bench\run_bench.py             # 6 benchmarks comparés à Rust et Python
+```
+
+### CLI du compilateur
+
+```text
+kora build <file.kora> -o out.exe   compile en PE32+ Windows x86-64 natif (0 CRT)
+kora run   <file.kora>              exécute via la VM (mêmes résultats que le natif)
+kora check <file.kora> [--json]     vérifie types, effets et coût mémoire
+kora cost  <file.kora> [--json]     analyse boucles vectorisables et allocations
+kora ast   <file.kora> [--json]     exporte l'AST en JSON
+kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
+```
+
+### Modifier le projet
+
+- **Le compilateur** : `kora/src/*.rs` — voir [kora/README.md](kora/README.md) (pipeline,
+  points d'entrée dans `x64_pe.rs`, `sema.rs`, `vm.rs`).
+- **Ajouter un builtin** ou **une fonction Win32** : recette pas à pas dans
+  [CONTRIBUTING.md](CONTRIBUTING.md). Pour Win32, il suffit d'ajouter le nom dans
+  `USER32_IMPORTS`, `GDI32_IMPORTS`, `COMDLG32_IMPORTS` ou `KERNEL32_IMPORTS` dans
+  `kora/src/x64_pe.rs` : slot, table d'imports filtrée et sous-système GUI suivent.
+- **Les programmes Kora** : `examples/` et `apps/` — les compiler avec `bin\kora.exe build`.
+- **Les benchmarks** : ajouter une charge dans `bench/` puis l'appeler depuis le script
+  correspondant ; voir [bench/README.md](bench/README.md).
+
+## Documentation
+
+| Document | Contenu |
+| :--- | :--- |
+| [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LANGAGE.md) | **Référence du langage implémenté** : grammaire, types, effets, builtins, Win32, CLI |
+| [docs/07-WIN32-FFI.md](docs/07-WIN32-FFI.md) | FFI Win32 : builtins `win`/`mem_*`/`fn_addr`/`ptr_str`, table d'imports multi-DLL, sous-système PE, structures Win32 |
+| [docs/02-ARCHITECTURE-TECHNIQUE.md](docs/02-ARCHITECTURE-TECHNIQUE.md) | Pipeline du compilateur, backend x86-64/PE32+, VM |
+| [docs/06-BATTERIES-INCLUSES.md](docs/06-BATTERIES-INCLUSES.md) | Bibliothèques intégrées et parité natif/VM |
+| [docs/01-VISION-ET-OBJECTIFS.md](docs/01-VISION-ET-OBJECTIFS.md) · [03-DESIGN-SYNTAXE-ET-IA.md](docs/03-DESIGN-SYNTAXE-ET-IA.md) · [04-PLAN-ET-ROADMAP.md](docs/04-PLAN-ET-ROADMAP.md) · [05-DECISIONS-ET-QUESTIONS.md](docs/05-DECISIONS-ET-QUESTIONS.md) | Vision, design, roadmap et décisions (certaines propositions de la Phase 0 ne sont pas encore implémentées — la référence à jour est le doc 08) |
+| [BENCHMARKS.md](BENCHMARKS.md) | Résultats consolidés, méthodologie, historique des passes |
+| [CHANGELOG.md](CHANGELOG.md) | Nouveautés de la v0.1.0 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Mise en route, style, recettes pour ajouter builtins / fonctions Win32 |
+
+## Limites connues (v0.1.0)
+
+- **Windows x86-64 uniquement** (PE32+, API Win32 `*A` ANSI).
+- `kora run` (VM) ne peut pas exécuter les applications fenêtrées : utiliser `kora build`.
+- `requires` est parsé mais pas encore vérifié ; `region` ne change pas encore l'allocation.
+- Pas de modules/imports, pas de génériques, pas de closures, pas de `f64` vectorisé (SIMD).
+- Chaînes et entrées en **ANSI** : les caractères hors page de code ANSI ne sont pas gérés
+  (pas encore d'API Win32 Unicode `*W`).
+- Le compilateur n'est pas encore auto-hébergé (il est écrit en Rust).
+
+## Feuille de route
+
+- Modules et imports, génériques simples, `requires` vérifié.
+- SIMD / vectorisation des boucles signalées par `kora cost`.
+- API Win32 Unicode (`*W`) en plus des versions ANSI `*A`.
+- Support d'autres cibles (Linux ELF) et auto-hébergement à terme.
+
+## Licence
+
+[MIT](LICENSE) © 2026 Ezekiel Caron Weewauters. Contributions bienvenues — voir
+[CONTRIBUTING.md](CONTRIBUTING.md).

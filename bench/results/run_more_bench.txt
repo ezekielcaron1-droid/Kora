@@ -1,0 +1,11 @@
+=== EXTENDED BENCHMARKS: Kora vs Rust -O3 vs Python 3.11 ===
+Benchmark                    |      Kora |  Rust -O3 |    Py 3.11 |   K/R |   vs Py |     RAM K/R |      Size K/R | Status
+-----------------------------------------------------------------------------------------------------------------------------
+CLBG nbody (2M steps)        | 240.27 ms | 128.59 ms | 21984.7 ms | 1.87x |  91.5x  | 2.65/3.62MB |  7.5/151.5KB | MATCH
+FFT radix-2 (1024 x100)      |   9.46 ms |   9.46 ms |   642.7 ms | 1.00x |  67.9x  | 2.45/3.40MB |  7.0/153.0KB | MATCH
+LU dense (100^3 x60)         |  35.51 ms |  13.20 ms |  2468.3 ms | 2.69x |  69.5x  | 2.48/3.34MB |  3.5/151.0KB | MATCH
+Sparse matvec (200k x100)    |  31.54 ms |  21.09 ms |  4166.4 ms | 1.50x | 132.1x  | 5.77/6.27MB |  3.5/153.0KB | MATCH
+Matmul f64 (256^3)           |  25.19 ms |  10.87 ms |  1892.3 ms | 2.32x |  75.1x  | 3.90/4.68MB |  3.0/128.5KB | MATCH
+Quicksort 200k i64           |  19.78 ms |  10.81 ms |   144.8 ms | 1.83x |   7.3x  | 3.94/4.42MB |  3.0/131.5KB | MATCH
+Sieve 5M                     |  16.40 ms |  12.91 ms |    56.7 ms | 1.27x |   3.5x  | 7.17/7.68MB |  2.0/127.5KB | MATCH
+N-Queens 12                  |  41.11 ms |  40.30 ms |   856.3 ms | 1.02x |  20.8x  | 2.41/3.33MB |  2.5/128.0KB | MATCH

@@ -1,0 +1,5 @@
+fn greet()
+    print("Salut sans effet !")
+
+fn main() !io
+    greet()

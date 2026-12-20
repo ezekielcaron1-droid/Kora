@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kora — Simulation d’Impact Géant Planétaire (Terre–Théia)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <canvas id="space"></canvas>
+
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <h1>KORA <span>IMPACT GÉANT</span></h1>
+        <p class="subtitle">Moteur N-Body + EOS + Chauffage par choc compilé en x86-64 natif</p>
+      </div>
+      <div class="top-badges">
+        <span id="status-badge" class="badge badge-idle">Prêt</span>
+        <span id="match-badge" class="badge badge-match hidden">EXACT MATCH vs Rust -O3</span>
+      </div>
+    </header>
+
+    <!-- Left Panel: Scientific Studies & Parameters -->
+    <aside class="panel panel-left">
+      <section class="panel-section">
+        <h2>Études de référence</h2>
+        <div class="preset-grid">
+          <button class="preset-btn active" data-preset="canup2004">
+            <strong>Canup (2004)</strong>
+            <span>Canonique · γ=0.14 · 45°</span>
+          </button>
+          <button class="preset-btn" data-preset="canup2012">
+            <strong>Canup (2012)</strong>
+            <span>Demi-Terres · γ=0.45 · 35°</span>
+          </button>
+          <button class="preset-btn" data-preset="cuk2012">
+            <strong>Ćuk &amp; Stewart (2012)</strong>
+            <span>Impact rapide · v=2.0vₑ · 17°</span>
+          </button>
+          <button class="preset-btn" data-preset="headon">
+            <strong>Impact frontal</strong>
+            <span>Cataclysme · γ=0.25 · 8°</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2>Paramètres physiques</h2>
+
+        <label class="slider-row">
+          <span>Rapport de masse <em>γ = Mᵢ/Mₜ</em></span>
+          <output id="out-gamma">0.14</output>
+          <input id="in-gamma" type="range" min="40" max="500" step="5" value="140" />
+        </label>
+
+        <label class="slider-row">
+          <span>Angle d’impact <em>θ</em> (b = sin θ)</span>
+          <output id="out-angle">45°</output>
+          <input id="in-angle" type="range" min="0" max="75" step="1" value="45" />
+        </label>
+
+        <label class="slider-row">
+          <span>Vitesse relative <em>v / vₑₛc</em></span>
+          <output id="out-vratio">1.02×</output>
+          <input id="in-vratio" type="range" min="700" max="2200" step="10" value="1020" />
+        </label>
+
+        <label class="slider-row">
+          <span>Fraction noyau fer <em>f_core</em></span>
+          <output id="out-core">32.5%</output>
+          <input id="in-core" type="range" min="100" max="600" step="5" value="325" />
+        </label>
+
+        <label class="slider-row">
+          <span>Rigidité EOS manteau <em>k_sil</em></span>
+          <output id="out-ksil">26</output>
+          <input id="in-ksil" type="range" min="8" max="80" step="2" value="26" />
+        </label>
+
+        <label class="slider-row">
+          <span>Rigidité EOS fer <em>k_Fe</em></span>
+          <output id="out-kfe">46</output>
+          <input id="in-kfe" type="range" min="15" max="120" step="2" value="46" />
+        </label>
+
+        <div class="row-2col">
+          <label class="slider-row">
+            <span>Particules <em>N</em></span>
+            <output id="out-n">180</output>
+            <input id="in-n" type="range" min="80" max="320" step="10" value="180" />
+          </label>
+          <label class="slider-row">
+            <span>Pas <em>steps</em></span>
+            <output id="out-steps">110</output>
+            <input id="in-steps" type="range" min="50" max="200" step="10" value="110" />
+          </label>
+        </div>
+
+        <label class="check-row">
+          <input id="in-verify" type="checkbox" checked />
+          <span>Vérifier bit-à-bit contre Rust <code>-O3</code></span>
+        </label>
+
+        <button id="btn-run" class="btn-primary">⚡ Compiler &amp; Simuler (Kora)</button>
+      </section>
+
+      <section class="panel-section">
+        <h2>Mode de coloration</h2>
+        <div class="mode-group">
+          <button class="mode-btn active" data-mode="material">Matériau</button>
+          <button class="mode-btn" data-mode="temp">Temp. (K)</button>
+          <button class="mode-btn" data-mode="speed">Vitesse</button>
+        </div>
+        <div id="legend" class="legend"></div>
+      </section>
+    </aside>
+
+    <!-- Right Panel: Telemetry & Benchmark -->
+    <aside class="panel panel-right">
+      <section class="panel-section">
+        <h2>Télémétrie physique</h2>
+        <div class="stat-grid">
+          <div class="stat-card">
+            <span>Énergie cinétique <em>Eₖ</em></span>
+            <strong id="tel-ek">—</strong>
+          </div>
+          <div class="stat-card">
+            <span>Énergie potentielle <em>Eₚ</em></span>
+            <strong id="tel-ep">—</strong>
+          </div>
+          <div class="stat-card">
+            <span>Moment cinétique <em>L_z</em></span>
+            <strong id="tel-lz">—</strong>
+          </div>
+          <div class="stat-card hot">
+            <span>Température max <em>Tₘₐₓ</em></span>
+            <strong id="tel-tmax">—</strong>
+          </div>
+          <div class="stat-card accent">
+            <span>Disque circum-terrestre</span>
+            <strong id="tel-disk">—</strong>
+          </div>
+          <div class="stat-card">
+            <span>Fer dans le disque</span>
+            <strong id="tel-cdisk">—</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2>Courbe thermique &amp; énergie</h2>
+        <canvas id="telemetry-chart" width="280" height="110"></canvas>
+      </section>
+
+      <section class="panel-section">
+        <h2>Benchmark réel : Kora vs Rust -O3</h2>
+        <table class="bench-table">
+          <thead>
+            <tr><th>Métrique</th><th>Kora</th><th>Rust -O3</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Compile</td><td id="b-k-comp">—</td><td id="b-r-comp">—</td></tr>
+            <tr><td>Exécution</td><td id="b-k-run">—</td><td id="b-r-run">—</td></tr>
+            <tr><td>Pic RAM</td><td id="b-k-ram">—</td><td id="b-r-ram">—</td></tr>
+            <tr><td>Taille .exe</td><td id="b-k-size">—</td><td id="b-r-size">—</td></tr>
+          </tbody>
+        </table>
+        <p class="hint">Astuce : molette pour zoomer, cliquer-glisser pour déplacer la caméra.</p>
+      </section>
+    </aside>
+
+    <!-- Bottom Playback Timeline -->
+    <footer class="timeline">
+      <button id="btn-play" class="icon-btn" title="Lecture / Pause">⏸</button>
+      <button id="btn-reset" class="icon-btn" title="Revenir au début">↺</button>
+      <div class="scrub-wrap">
+        <input id="scrub" type="range" min="0" max="1" value="0" />
+        <div class="time-labels">
+          <span id="lbl-frame">Frame 0 / 0</span>
+          <span id="lbl-time">t = 0.0 min · Limite de Roche : 2.9 R⊕</span>
+          <span id="lbl-step">Pas 0</span>
+        </div>
+      </div>
+      <select id="speed-sel" aria-label="Vitesse de lecture">
+        <option value="0.25">0.25×</option>
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+      </select>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

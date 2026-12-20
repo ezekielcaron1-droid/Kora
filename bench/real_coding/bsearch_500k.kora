@@ -1,0 +1,26 @@
+fn run_bsearch(n: i64, queries: i64) -> i64
+    let mut arr = vec[i64](n, 0)
+    for i in 0..n
+        arr[i] = i * 3 + 7
+    let mut found = 0
+    let mut q = 1
+    for k in 0..queries
+        let target = q % (n * 3 + 7)
+        let mut lo = 0
+        let mut hi = n - 1
+        while lo <= hi
+            let mid = (lo + hi) / 2
+            let val = arr[mid]
+            if val == target
+                found += 1
+                break
+            else if val < target
+                lo = mid + 1
+            else
+                hi = mid - 1
+        q = (q + 971) % 2147483647
+    return found
+
+fn main() !io
+    let res = run_bsearch(500000, 500000)
+    print(res)

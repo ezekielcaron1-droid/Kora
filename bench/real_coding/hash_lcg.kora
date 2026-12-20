@@ -1,0 +1,13 @@
+fn next_rand(s: i64) -> i64
+    let mut x = s * 1103515245 + 12345
+    if x < 0
+        x = -x
+    return x % 2147483647
+
+fn main() !io
+    let mut state = 42
+    let mut acc = 0
+    for i in 0..5000000
+        state = next_rand(state)
+        acc = (acc + (state % 1009)) % 1000000007
+    print(acc)

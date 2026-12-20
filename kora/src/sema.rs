@@ -1,0 +1,1010 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::ast::*;
+use crate::json::escape_json;
+
+#[derive(Debug, Clone)]
+pub struct Diagnostic {
+    pub code: &'static str,
+    pub severity: &'static str,
+    pub span: Span,
+    pub message: String,
+    pub hint: Option<String>,
+    pub patch_line: Option<usize>,
+    pub patch_with: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CostStats {
+    pub pure_functions: usize,
+    pub io_functions: usize,
+    pub alloc_functions: usize,
+    pub soa_tables: usize,
+    pub auto_vectorizable_loops: usize,
+    pub heap_allocs_in_loops: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckReport {
+    pub diagnostics: Vec<Diagnostic>,
+    pub stats: CostStats,
+}
+
+impl CheckReport {
+    pub fn has_errors(&self) -> bool {
+        self.diagnostics.iter().any(|d| d.severity == "error")
+    }
+
+    pub fn to_json(&self, file: &str) -> String {
+        let mut out = String::new();
+        out.push_str("{\n");
+        out.push_str(&format!("  \"ok\": {},\n", if self.has_errors() { "false" } else { "true" }));
+        out.push_str(&format!("  \"file\": {},\n", escape_json(file)));
+        out.push_str("  \"diagnostics\": [");
+        for (i, d) in self.diagnostics.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str("\n    {");
+            out.push_str(&format!("\"code\": {}, ", escape_json(d.code)));
+            out.push_str(&format!("\"severity\": {}, ", escape_json(d.severity)));
+            out.push_str(&format!(
+                "\"span\": {{\"line\": {}, \"col\": {}, \"end_col\": {}}}, ",
+                d.span.line, d.span.col, d.span.end_col
+            ));
+            out.push_str(&format!("\"message\": {}", escape_json(&d.message)));
+            if let Some(ref hint) = d.hint {
+                out.push_str(&format!(", \"hint\": {}", escape_json(hint)));
+            }
+            if let (Some(line), Some(ref with)) = (d.patch_line, &d.patch_with) {
+                out.push_str(&format!(
+                    ", \"patch\": {{\"line\": {}, \"append\": {}}}",
+                    line,
+                    escape_json(with)
+                ));
+            }
+            out.push('}');
+        }
+        if !self.diagnostics.is_empty() {
+            out.push_str("\n  ");
+        }
+        out.push_str("],\n");
+        out.push_str("  \"stats\": {\n");
+        out.push_str(&format!("    \"pure_functions\": {},\n", self.stats.pure_functions));
+        out.push_str(&format!("    \"io_functions\": {},\n", self.stats.io_functions));
+        out.push_str(&format!("    \"alloc_functions\": {},\n", self.stats.alloc_functions));
+        out.push_str(&format!("    \"soa_tables\": {},\n", self.stats.soa_tables));
+        out.push_str(&format!(
+            "    \"auto_vectorizable_loops\": {},\n",
+            self.stats.auto_vectorizable_loops
+        ));
+        out.push_str(&format!(
+            "    \"heap_allocs_in_loops\": {}\n",
+            self.stats.heap_allocs_in_loops
+        ));
+        out.push_str("  }\n");
+        out.push('}');
+        out
+    }
+}
+
+struct FnSig {
+    params: Vec<(String, Type, bool)>,
+    ret_ty: Type,
+    effects: HashSet<Effect>,
+}
+
+pub fn check(program: &Program) -> CheckReport {
+    let mut diagnostics = Vec::new();
+    let mut stats = CostStats {
+        pure_functions: 0,
+        io_functions: 0,
+        alloc_functions: 0,
+        soa_tables: program.structs.len(),
+        auto_vectorizable_loops: 0,
+        heap_allocs_in_loops: 0,
+    };
+
+    let mut structs: HashMap<String, &StructDef> = HashMap::new();
+    for s in &program.structs {
+        if structs.contains_key(&s.name) {
+            diagnostics.push(Diagnostic {
+                code: "E0101",
+                severity: "error",
+                span: s.span,
+                message: format!("Type `{}` déjà défini", s.name),
+                hint: Some("Renommez ou supprimez la définition dupliquée.".to_string()),
+                patch_line: None,
+                patch_with: None,
+            });
+        } else {
+            structs.insert(s.name.clone(), s);
+        }
+    }
+
+    // Collect function signatures + builtins
+    let mut fns: HashMap<String, FnSig> = HashMap::new();
+    fns.insert(
+        "print".to_string(),
+        FnSig {
+            params: vec![("value".to_string(), Type::Unknown, false)],
+            ret_ty: Type::Unit,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "clock_ms".to_string(),
+        FnSig {
+            params: vec![],
+            ret_ty: Type::F64,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "abs".to_string(),
+        FnSig {
+            params: vec![("x".to_string(), Type::Unknown, false)],
+            ret_ty: Type::Unknown,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "sqrt".to_string(),
+        FnSig {
+            params: vec![("x".to_string(), Type::F64, false)],
+            ret_ty: Type::F64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "len".to_string(),
+        FnSig {
+            params: vec![("x".to_string(), Type::Unknown, false)],
+            ret_ty: Type::I64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "now_ms".to_string(),
+        FnSig {
+            params: vec![],
+            ret_ty: Type::I64,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "sleep_ms".to_string(),
+        FnSig {
+            params: vec![("ms".to_string(), Type::I64, false)],
+            ret_ty: Type::Unit,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "arg_count".to_string(),
+        FnSig {
+            params: vec![],
+            ret_ty: Type::I64,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "arg_int".to_string(),
+        FnSig {
+            params: vec![("index".to_string(), Type::I64, false)],
+            ret_ty: Type::I64,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "arg_str".to_string(),
+        FnSig {
+            params: vec![("index".to_string(), Type::I64, false)],
+            ret_ty: Type::Str,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "read_file".to_string(),
+        FnSig {
+            params: vec![("path".to_string(), Type::Str, false)],
+            ret_ty: Type::Str,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "write_file".to_string(),
+        FnSig {
+            params: vec![
+                ("path".to_string(), Type::Str, false),
+                ("content".to_string(), Type::Str, false),
+            ],
+            ret_ty: Type::I64,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "file_exists".to_string(),
+        FnSig {
+            params: vec![("path".to_string(), Type::Str, false)],
+            ret_ty: Type::Bool,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "delete_file".to_string(),
+        FnSig {
+            params: vec![("path".to_string(), Type::Str, false)],
+            ret_ty: Type::Bool,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "env_get".to_string(),
+        FnSig {
+            params: vec![("name".to_string(), Type::Str, false)],
+            ret_ty: Type::Str,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "input".to_string(),
+        FnSig {
+            params: vec![],
+            ret_ty: Type::Str,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    fns.insert(
+        "abs_f64".to_string(),
+        FnSig {
+            params: vec![("x".to_string(), Type::F64, false)],
+            ret_ty: Type::F64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "floor".to_string(),
+        FnSig {
+            params: vec![("x".to_string(), Type::F64, false)],
+            ret_ty: Type::F64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "ceil".to_string(),
+        FnSig {
+            params: vec![("x".to_string(), Type::F64, false)],
+            ret_ty: Type::F64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "round".to_string(),
+        FnSig {
+            params: vec![("x".to_string(), Type::F64, false)],
+            ret_ty: Type::F64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "sin".to_string(),
+        FnSig {
+            params: vec![("x".to_string(), Type::F64, false)],
+            ret_ty: Type::F64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "cos".to_string(),
+        FnSig {
+            params: vec![("x".to_string(), Type::F64, false)],
+            ret_ty: Type::F64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "exp".to_string(),
+        FnSig {
+            params: vec![("x".to_string(), Type::F64, false)],
+            ret_ty: Type::F64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "ln".to_string(),
+        FnSig {
+            params: vec![("x".to_string(), Type::F64, false)],
+            ret_ty: Type::F64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "pow".to_string(),
+        FnSig {
+            params: vec![
+                ("x".to_string(), Type::F64, false),
+                ("y".to_string(), Type::F64, false),
+            ],
+            ret_ty: Type::F64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "str_len".to_string(),
+        FnSig {
+            params: vec![("s".to_string(), Type::Str, false)],
+            ret_ty: Type::I64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "str_concat".to_string(),
+        FnSig {
+            params: vec![
+                ("a".to_string(), Type::Str, false),
+                ("b".to_string(), Type::Str, false),
+            ],
+            ret_ty: Type::Str,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "str_eq".to_string(),
+        FnSig {
+            params: vec![
+                ("a".to_string(), Type::Str, false),
+                ("b".to_string(), Type::Str, false),
+            ],
+            ret_ty: Type::Bool,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "str_contains".to_string(),
+        FnSig {
+            params: vec![
+                ("haystack".to_string(), Type::Str, false),
+                ("needle".to_string(), Type::Str, false),
+            ],
+            ret_ty: Type::Bool,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "str_slice".to_string(),
+        FnSig {
+            params: vec![
+                ("s".to_string(), Type::Str, false),
+                ("start".to_string(), Type::I64, false),
+                ("end".to_string(), Type::I64, false),
+            ],
+            ret_ty: Type::Str,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "str_to_int".to_string(),
+        FnSig {
+            params: vec![("s".to_string(), Type::Str, false)],
+            ret_ty: Type::I64,
+            effects: HashSet::new(),
+        },
+    );
+    fns.insert(
+        "int_to_str".to_string(),
+        FnSig {
+            params: vec![("n".to_string(), Type::I64, false)],
+            ret_ty: Type::Str,
+            effects: HashSet::new(),
+        },
+    );
+    // --- Batteries incluses : chaînes, min/max ---
+    let str_builtins: [(&str, Vec<Type>, Type); 11] = [
+        ("str_find", vec![Type::Str, Type::Str], Type::I64),
+        ("str_starts_with", vec![Type::Str, Type::Str], Type::Bool),
+        ("str_ends_with", vec![Type::Str, Type::Str], Type::Bool),
+        ("str_cmp", vec![Type::Str, Type::Str], Type::I64),
+        ("str_upper", vec![Type::Str], Type::Str),
+        ("str_lower", vec![Type::Str], Type::Str),
+        ("str_trim", vec![Type::Str], Type::Str),
+        ("str_repeat", vec![Type::Str, Type::I64], Type::Str),
+        ("str_char", vec![Type::Str, Type::I64], Type::Str),
+        ("str_code", vec![Type::Str, Type::I64], Type::I64),
+        ("str_from_code", vec![Type::I64], Type::Str),
+    ];
+    for (bname, bparams, bret) in str_builtins {
+        let params = bparams
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| (format!("arg{}", i), t, false))
+            .collect();
+        fns.insert(
+            bname.to_string(),
+            FnSig {
+                params,
+                ret_ty: bret,
+                effects: HashSet::new(),
+            },
+        );
+    }
+    for bname in ["min", "max"] {
+        fns.insert(
+            bname.to_string(),
+            FnSig {
+                params: vec![
+                    ("a".to_string(), Type::Unknown, false),
+                    ("b".to_string(), Type::Unknown, false),
+                ],
+                ret_ty: Type::Unknown,
+                effects: HashSet::new(),
+            },
+        );
+    }
+    // --- Win32 FFI / accès mémoire brut (apps fenêtrées) ---
+    // `win("Nom", args...)` est variadique : son arité n'est pas vérifiée (comme `print`).
+    fns.insert(
+        "win".to_string(),
+        FnSig {
+            params: vec![],
+            ret_ty: Type::I64,
+            effects: HashSet::from([Effect::Io]),
+        },
+    );
+    let ffi_builtins: [(&str, Vec<Type>, Type); 9] = [
+        ("mem_alloc", vec![Type::I64], Type::I64),
+        ("mem_load64", vec![Type::I64, Type::I64], Type::I64),
+        ("mem_load32", vec![Type::I64, Type::I64], Type::I64),
+        ("mem_load8", vec![Type::I64, Type::I64], Type::I64),
+        ("mem_store64", vec![Type::I64, Type::I64, Type::I64], Type::Unit),
+        ("mem_store32", vec![Type::I64, Type::I64, Type::I64], Type::Unit),
+        ("mem_store8", vec![Type::I64, Type::I64, Type::I64], Type::Unit),
+        ("fn_addr", vec![Type::Str], Type::I64),
+        ("ptr_str", vec![Type::I64], Type::Str),
+    ];
+    for (bname, bparams, bret) in ffi_builtins {
+        let params = bparams
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| (format!("arg{}", i), t, false))
+            .collect();
+        fns.insert(
+            bname.to_string(),
+            FnSig {
+                params,
+                ret_ty: bret,
+                effects: HashSet::new(),
+            },
+        );
+    }
+
+    for f in &program.functions {
+        if f.effects.is_empty() {
+            stats.pure_functions += 1;
+        }
+        if f.effects.contains(&Effect::Io) {
+            stats.io_functions += 1;
+        }
+        if f.effects.contains(&Effect::Alloc) {
+            stats.alloc_functions += 1;
+        }
+        if fns.contains_key(&f.name) {
+            diagnostics.push(Diagnostic {
+                code: "E0102",
+                severity: "error",
+                span: f.span,
+                message: format!("Fonction `{}` déjà définie", f.name),
+                hint: Some("Choisissez un nom de fonction unique.".to_string()),
+                patch_line: None,
+                patch_with: None,
+            });
+            continue;
+        }
+        fns.insert(
+            f.name.clone(),
+            FnSig {
+                params: f
+                    .params
+                    .iter()
+                    .map(|p| (p.name.clone(), p.ty.clone(), p.is_mut))
+                    .collect(),
+                ret_ty: f.ret_ty.clone(),
+                effects: f.effects.iter().copied().collect(),
+            },
+        );
+    }
+
+    if !fns.contains_key("main") {
+        diagnostics.push(Diagnostic {
+            code: "W0001",
+            severity: "warning",
+            span: Span::new(1, 1, 1),
+            message: "Aucune fonction `main` trouvée".to_string(),
+            hint: Some("Ajoutez `fn main() !io` pour exécuter le programme.".to_string()),
+            patch_line: None,
+            patch_with: None,
+        });
+    }
+
+    // Check each function body
+    for f in &program.functions {
+        let mut env: HashMap<String, (Type, bool)> = HashMap::new();
+        for p in &f.params {
+            env.insert(p.name.clone(), (p.ty.clone(), p.is_mut));
+        }
+        let declared: HashSet<Effect> = f.effects.iter().copied().collect();
+        let mut ctx = FnCtx {
+            fn_name: &f.name,
+            fn_line: f.span.line,
+            declared: &declared,
+            structs: &structs,
+            fns: &fns,
+            diagnostics: &mut diagnostics,
+            stats: &mut stats,
+            loop_depth: 0,
+            in_region: false,
+            reported_effects: HashSet::new(),
+        };
+        for stmt in &f.body {
+            ctx.check_stmt(stmt, &mut env);
+        }
+    }
+
+    CheckReport { diagnostics, stats }
+}
+
+struct FnCtx<'a> {
+    fn_name: &'a str,
+    fn_line: usize,
+    declared: &'a HashSet<Effect>,
+    structs: &'a HashMap<String, &'a StructDef>,
+    fns: &'a HashMap<String, FnSig>,
+    diagnostics: &'a mut Vec<Diagnostic>,
+    stats: &'a mut CostStats,
+    loop_depth: usize,
+    in_region: bool,
+    reported_effects: HashSet<Effect>,
+}
+
+impl<'a> FnCtx<'a> {
+    fn require_effect(&mut self, eff: Effect, span: Span, reason: &str) {
+        if !self.declared.contains(&eff) && self.reported_effects.insert(eff) {
+            self.diagnostics.push(Diagnostic {
+                code: match eff {
+                    Effect::Io => "E0312",
+                    Effect::Alloc => "E0313",
+                    Effect::Mut => "E0314",
+                },
+                severity: "error",
+                span,
+                message: format!(
+                    "Effet `!{}` manquant dans la signature de `{}` ({})",
+                    eff.as_str(),
+                    self.fn_name,
+                    reason
+                ),
+                hint: Some(format!("Ajoutez `!{}` à la signature de `{}`.", eff.as_str(), self.fn_name)),
+                patch_line: Some(self.fn_line),
+                patch_with: Some(format!(" !{}", eff.as_str())),
+            });
+        }
+    }
+
+    fn check_stmt(&mut self, stmt: &Stmt, env: &mut HashMap<String, (Type, bool)>) {
+        match stmt {
+            Stmt::Let {
+                is_mut,
+                name,
+                ty,
+                value,
+                span,
+            } => {
+                let inferred = self.check_expr(value, env);
+                let final_ty = match ty {
+                    Some(t) => t.clone(),
+                    None => inferred,
+                };
+                if matches!(value, Expr::TableNew { .. } | Expr::VecNew { .. }) && self.loop_depth > 0 && !self.in_region {
+                    self.stats.heap_allocs_in_loops += 1;
+                    self.diagnostics.push(Diagnostic {
+                        code: "W0401",
+                        severity: "warning",
+                        span: *span,
+                        message: "Allocation dynamique à l'intérieur d'une boucle chaude".to_string(),
+                        hint: Some("Sortez l'allocation de la boucle ou enveloppez-la dans un bloc `region`.".to_string()),
+                        patch_line: None,
+                        patch_with: None,
+                    });
+                }
+                env.insert(name.clone(), (final_ty, *is_mut));
+            }
+            Stmt::Assign {
+                target,
+                value,
+                span,
+                ..
+            } => {
+                let _ = self.check_expr(value, env);
+                match target {
+                    AssignTarget::Var(name) => match env.get(name) {
+                        Some((_, is_mut)) => {
+                            if !*is_mut {
+                                self.diagnostics.push(Diagnostic {
+                                    code: "E0201",
+                                    severity: "error",
+                                    span: *span,
+                                    message: format!("La variable `{}` n'est pas mutable", name),
+                                    hint: Some(format!("Déclarez `let mut {}` pour autoriser la modification.", name)),
+                                    patch_line: None,
+                                    patch_with: None,
+                                });
+                            }
+                        }
+                        None => {
+                            self.diagnostics.push(Diagnostic {
+                                code: "E0202",
+                                severity: "error",
+                                span: *span,
+                                message: format!("Variable inconnue `{}`", name),
+                                hint: None,
+                                patch_line: None,
+                                patch_with: None,
+                            });
+                        }
+                    },
+                    AssignTarget::Field(obj, _) => {
+                        if let Some((_, is_mut)) = env.get(obj) {
+                            if !*is_mut {
+                                self.diagnostics.push(Diagnostic {
+                                    code: "E0203",
+                                    severity: "error",
+                                    span: *span,
+                                    message: format!("L'objet `{}` n'est pas mutable", obj),
+                                    hint: Some("Utilisez `mut` sur la variable ou le paramètre `table`.".to_string()),
+                                    patch_line: None,
+                                    patch_with: None,
+                                });
+                            }
+                        }
+                    }
+                    AssignTarget::Index(arr, idx) => {
+                        let _ = self.check_expr(idx, env);
+                        if !env.contains_key(arr) {
+                            self.diagnostics.push(Diagnostic {
+                                code: "E0202",
+                                severity: "error",
+                                span: *span,
+                                message: format!("Tableau inconnu `{}`", arr),
+                                hint: None,
+                                patch_line: None,
+                                patch_with: None,
+                            });
+                        }
+                    }
+                }
+            }
+            Stmt::If {
+                cond,
+                then_body,
+                else_body,
+                ..
+            } => {
+                let _ = self.check_expr(cond, env);
+                let mut then_env = env.clone();
+                for s in then_body {
+                    self.check_stmt(s, &mut then_env);
+                }
+                let mut else_env = env.clone();
+                for s in else_body {
+                    self.check_stmt(s, &mut else_env);
+                }
+            }
+            Stmt::While { cond, body, .. } => {
+                let _ = self.check_expr(cond, env);
+                self.loop_depth += 1;
+                let mut body_env = env.clone();
+                for s in body {
+                    self.check_stmt(s, &mut body_env);
+                }
+                self.loop_depth -= 1;
+            }
+            Stmt::ForRange {
+                var,
+                start,
+                end,
+                body,
+                ..
+            } => {
+                let _ = self.check_expr(start, env);
+                let _ = self.check_expr(end, env);
+                let mut body_env = env.clone();
+                body_env.insert(var.clone(), (Type::I64, false));
+                self.loop_depth += 1;
+                let mut pure_loop = true;
+                for s in body {
+                    if stmt_has_io(s) {
+                        pure_loop = false;
+                    }
+                    self.check_stmt(s, &mut body_env);
+                }
+                self.loop_depth -= 1;
+                if pure_loop {
+                    self.stats.auto_vectorizable_loops += 1;
+                }
+            }
+            Stmt::ForIn {
+                var, iter, body, ..
+            } => {
+                let iter_ty = self.check_expr(iter, env);
+                let (elem_ty, is_mut) = match iter_ty {
+                    Type::Table(name) => (Type::Named(name), true),
+                    Type::Array(inner) => (*inner, false),
+                    _ => (Type::Unknown, false),
+                };
+                let mut body_env = env.clone();
+                body_env.insert(var.clone(), (elem_ty.clone(), is_mut));
+                self.loop_depth += 1;
+                let mut pure_loop = true;
+                for s in body {
+                    if stmt_has_io(s) {
+                        pure_loop = false;
+                    }
+                    self.check_stmt(s, &mut body_env);
+                }
+                self.loop_depth -= 1;
+                if pure_loop && matches!(elem_ty, Type::Named(_)) {
+                    self.stats.auto_vectorizable_loops += 1;
+                }
+            }
+            Stmt::Region { body, .. } => {
+                let prev = self.in_region;
+                self.in_region = true;
+                let mut reg_env = env.clone();
+                for s in body {
+                    self.check_stmt(s, &mut reg_env);
+                }
+                self.in_region = prev;
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(v) = value {
+                    let _ = self.check_expr(v, env);
+                }
+            }
+            Stmt::Expr { expr, .. } => {
+                let _ = self.check_expr(expr, env);
+            }
+            Stmt::Break(_) | Stmt::Continue(_) => {}
+        }
+    }
+
+    fn check_expr(&mut self, expr: &Expr, env: &HashMap<String, (Type, bool)>) -> Type {
+        match expr {
+            Expr::Int(_, _) => Type::I64,
+            Expr::Float(_, _) => Type::F64,
+            Expr::Bool(_, _) => Type::Bool,
+            Expr::Str(_, _) => Type::Str,
+            Expr::Var(name, span) => match env.get(name) {
+                Some((t, _)) => t.clone(),
+                None => {
+                    self.diagnostics.push(Diagnostic {
+                        code: "E0202",
+                        severity: "error",
+                        span: *span,
+                        message: format!("Variable inconnue `{}`", name),
+                        hint: Some("Vérifiez l'orthographe ou déclarez-la avec `let`.".to_string()),
+                        patch_line: None,
+                        patch_with: None,
+                    });
+                    Type::Unknown
+                }
+            },
+            Expr::Unary { rhs, op, .. } => {
+                let t = self.check_expr(rhs, env);
+                match op {
+                    UnOp::Not => Type::Bool,
+                    UnOp::Neg => t,
+                }
+            }
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let lt = self.check_expr(lhs, env);
+                let rt = self.check_expr(rhs, env);
+                match op {
+                    BinOp::Eq
+                    | BinOp::Ne
+                    | BinOp::Lt
+                    | BinOp::Le
+                    | BinOp::Gt
+                    | BinOp::Ge
+                    | BinOp::And
+                    | BinOp::Or => Type::Bool,
+                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => Type::I64,
+                    BinOp::Add | BinOp::Mul
+                        if lt == Type::Str || rt == Type::Str =>
+                    {
+                        Type::Str
+                    }
+                    _ => {
+                        if lt == Type::F64 || rt == Type::F64 {
+                            Type::F64
+                        } else if lt == Type::F32 || rt == Type::F32 {
+                            Type::F32
+                        } else {
+                            lt
+                        }
+                    }
+                }
+            }
+            Expr::Call { name, args, span } => {
+                for a in args {
+                    let _ = self.check_expr(a, env);
+                }
+                match self.fns.get(name) {
+                    Some(sig) => {
+                        if name != "print" && name != "win" && sig.params.len() != args.len() {
+                            self.diagnostics.push(Diagnostic {
+                                code: "E0301",
+                                severity: "error",
+                                span: *span,
+                                message: format!(
+                                    "`{}` attend {} argument(s), reçu {}",
+                                    name,
+                                    sig.params.len(),
+                                    args.len()
+                                ),
+                                hint: None,
+                                patch_line: None,
+                                patch_with: None,
+                            });
+                        }
+                        if sig.effects.contains(&Effect::Io) {
+                            self.require_effect(
+                                Effect::Io,
+                                *span,
+                                &format!("appel à `{}`", name),
+                            );
+                        }
+                        if sig.effects.contains(&Effect::Alloc) {
+                            self.require_effect(
+                                Effect::Alloc,
+                                *span,
+                                &format!("appel à `{}`", name),
+                            );
+                        }
+                        sig.ret_ty.clone()
+                    }
+                    None => {
+                        self.diagnostics.push(Diagnostic {
+                            code: "E0302",
+                            severity: "error",
+                            span: *span,
+                            message: format!("Fonction inconnue `{}`", name),
+                            hint: None,
+                            patch_line: None,
+                            patch_with: None,
+                        });
+                        Type::Unknown
+                    }
+                }
+            }
+            Expr::Field { obj, field, span } => {
+                let ot = self.check_expr(obj, env);
+                match ot {
+                    Type::Table(_) | Type::Array(_) if field == "len" => Type::I64,
+                    Type::Named(sname) => {
+                        if let Some(sdef) = self.structs.get(&sname) {
+                            if let Some(fd) = sdef.fields.iter().find(|f| &f.name == field) {
+                                return fd.ty.clone();
+                            }
+                            self.diagnostics.push(Diagnostic {
+                                code: "E0210",
+                                severity: "error",
+                                span: *span,
+                                message: format!("Champ `{}` inexistant sur le type `{}`", field, sname),
+                                hint: None,
+                                patch_line: None,
+                                patch_with: None,
+                            });
+                        }
+                        Type::Unknown
+                    }
+                    _ => Type::Unknown,
+                }
+            }
+            Expr::Index { obj, index, .. } => {
+                let ot = self.check_expr(obj, env);
+                let _ = self.check_expr(index, env);
+                match ot {
+                    Type::Array(inner) => *inner,
+                    _ => Type::Unknown,
+                }
+            }
+            Expr::Cast { expr, ty, .. } => {
+                let _ = self.check_expr(expr, env);
+                ty.clone()
+            }
+            Expr::TableNew {
+                struct_name,
+                count,
+                span,
+            } => {
+                let _ = self.check_expr(count, env);
+                if !self.structs.contains_key(struct_name) {
+                    self.diagnostics.push(Diagnostic {
+                        code: "E0211",
+                        severity: "error",
+                        span: *span,
+                        message: format!("Type `{}` inconnu pour `table[{}]`", struct_name, struct_name),
+                        hint: None,
+                        patch_line: None,
+                        patch_with: None,
+                    });
+                }
+                Type::Table(struct_name.clone())
+            }
+            Expr::VecNew {
+                elem_ty,
+                count,
+                init,
+                ..
+            } => {
+                let _ = self.check_expr(count, env);
+                let _ = self.check_expr(init, env);
+                Type::Array(Box::new(elem_ty.clone()))
+            }
+        }
+    }
+}
+
+fn stmt_has_io(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Expr { expr, .. } => expr_has_io(expr),
+        Stmt::Let { value, .. } | Stmt::Assign { value, .. } => expr_has_io(value),
+        Stmt::If {
+            cond,
+            then_body,
+            else_body,
+            ..
+        } => {
+            expr_has_io(cond)
+                || then_body.iter().any(stmt_has_io)
+                || else_body.iter().any(stmt_has_io)
+        }
+        Stmt::While { cond, body, .. } => expr_has_io(cond) || body.iter().any(stmt_has_io),
+        Stmt::ForRange {
+            start, end, body, ..
+        } => expr_has_io(start) || expr_has_io(end) || body.iter().any(stmt_has_io),
+        Stmt::ForIn { iter, body, .. } => expr_has_io(iter) || body.iter().any(stmt_has_io),
+        Stmt::Region { body, .. } => body.iter().any(stmt_has_io),
+        Stmt::Return { value, .. } => value.as_ref().map(expr_has_io).unwrap_or(false),
+        Stmt::Break(_) | Stmt::Continue(_) => false,
+    }
+}
+
+fn expr_has_io(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call { name, args, .. } => {
+            name == "print"
+                || name == "clock_ms"
+                || name == "now_ms"
+                || name == "sleep_ms"
+                || name == "arg_count"
+                || name == "arg_int"
+                || name == "arg_str"
+                || name == "read_file"
+                || name == "write_file"
+                || name == "file_exists"
+                || name == "delete_file"
+                || name == "env_get"
+                || name == "input"
+                || args.iter().any(expr_has_io)
+        }
+        Expr::Binary { lhs, rhs, .. } => expr_has_io(lhs) || expr_has_io(rhs),
+        Expr::Unary { rhs, .. } => expr_has_io(rhs),
+        Expr::Cast { expr, .. } => expr_has_io(expr),
+        Expr::Field { obj, .. } => expr_has_io(obj),
+        Expr::Index { obj, index, .. } => expr_has_io(obj) || expr_has_io(index),
+        Expr::TableNew { count, .. } => expr_has_io(count),
+        Expr::VecNew { count, init, .. } => expr_has_io(count) || expr_has_io(init),
+        _ => false,
+    }
+}

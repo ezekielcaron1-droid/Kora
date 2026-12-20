@@ -1,0 +1,14 @@
+type Particle
+    x: f32
+    y: f32
+    vx: f32
+    vy: f32
+
+fn main() !io
+    region sim
+        let mut ps = table[Particle](1000000)
+        for step in 0..100
+            for p in ps
+                p.x += p.vx * 0.016
+                p.y += p.vy * 0.016
+        print(ps.len)

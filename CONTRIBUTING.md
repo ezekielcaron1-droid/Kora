@@ -1,0 +1,84 @@
+# Contribuer à Kora
+
+Merci de l'intérêt porté à Kora ! Le projet est jeune (V0.1) et les contributions sont
+bienvenues : corrections, nouveaux builtins, nouvelles fonctions Win32, benchmarks,
+documentation, exemples.
+
+## Prérequis
+
+- **Windows x86-64** (le backend natif produit des PE32+ Windows ; les tests et benchmarks
+  utilisent l'API Win32).
+- **Rust** stable (`rustup`, https://rustup.rs) pour compiler `kora/`.
+- **Python 3.10+** pour les tests et les benchmarks.
+- Optionnel : `rustc` pour les benchmarks comparatifs (déjà fourni par Rust).
+- Aucun compilateur C n'est nécessaire.
+
+## Mise en route
+
+```powershell
+git clone https://github.com/ezekielcaron1-droid/Kora.git
+cd Kora
+.\build.bat                # = cargo build --release + copie vers bin\kora.exe
+.\test.bat                 # tests fonctionnels (batteries, audit sécurité)
+.\test.bat -Bench          # ajoute les benchmarks comparatifs Rust/Python
+```
+
+Sans Rust, `bin\kora.exe` fonctionne immédiatement.
+
+## Organisation du dépôt
+
+| Chemin | Contenu |
+| :--- | :--- |
+| `kora/` | compilateur (Rust) : lexer, parseur, sema, VM, backend x86-64/PE32+, formateur, CLI |
+| `bin/` | binaire précompilé (`kora.exe`) |
+| `apps/` | applications écrites en Kora (`calculateur_capacites.kora`, `calculateur_capacites_v2.kora`) |
+| `examples/` | petits programmes d'exemple `.kora` |
+| `docs/` | vision, architecture, syntaxe, roadmap, décisions, batteries, Win32 FFI, référence |
+| `tests/` | `test_batteries.py`, `security_audit.py` |
+| `bench/` | charges de travail et scripts de benchmark (`bench/results/` = sorties brutes) |
+| `scripts/` | `build.ps1`, `test.ps1`, `package.ps1`, `download.ps1` |
+| `BENCHMARKS.md` | résultats consolidés |
+| `CHANGELOG.md` | historique des versions |
+
+## Règles de style
+
+- **Français** pour les messages du compilateur, la documentation et les commentaires.
+- Rust : `cargo fmt` et `cargo clippy` si disponibles ; pas de dépendance externe dans
+  `kora/Cargo.toml` (le compilateur doit rester autonome et rapide à compiler).
+- Python (tests/bench) : bibliothèque standard uniquement.
+- `.kora` : fichiers encodés **UTF-8 sans BOM**, fins de ligne LF, indentation 4 espaces.
+
+## Ajouter un builtin
+
+1. `kora/src/sema.rs` : enregistrer la signature (`fns.insert(...)`) avec ses effets et
+   son type de retour ; si le builtin est variadique, ajuster le contrôle d'arité dans
+   `check_expr`.
+2. `kora/src/x64_pe.rs` : compiler l'appel dans `compile_expr` (branche `Expr::Call`) et,
+   si besoin, ajouter le type inféré dans `infer_expr_type`. Un helper runtime éventuel
+   doit être émis uniquement s'il est référencé (dead-helper stripping dans
+   `compile_to_pe`).
+3. `kora/src/vm.rs` : ajouter le cas correspondant pour garder la parité `kora run`.
+4. `kora/src/lexer.rs` / `parser.rs` / `fmt.rs` si de la nouvelle syntaxe est introduite.
+5. Ajouter un cas dans `tests/test_batteries.py` (natif + VM contre une attente Python),
+   relancer les tests et vérifier que les tailles des binaires console n'ont pas bougé.
+
+## Ajouter une fonction Win32
+
+Dans `kora/src/x64_pe.rs`, ajouter le nom dans le bon tableau (`KERNEL32_IMPORTS`,
+`USER32_IMPORTS`, `GDI32_IMPORTS` ou `COMDLG32_IMPORTS`) et mettre à jour la longueur
+`[&str; N]`. C'est tout : le slot, la table d'imports (filtrée sur les fonctions utilisées)
+et le sous-système PE (CUI → GUI) suivent automatiquement.
+
+## Avant une pull request
+
+- `.\test.bat` passe (0 échec).
+- Les benchmarks ne régressent pas (`.\test.bat -Bench` ou `python bench\run_bench.py`).
+- `docs/08-REFERENCE-LANGAGE.md` / `CHANGELOG.md` mis à jour si le langage ou la CLI change.
+- Un binaire console simple garde sa taille (`hello` = 2 048 octets).
+
+## Signaler un bug
+
+Ouvrez une issue sur https://github.com/ezekielcaron1-droid/Kora/issues avec :
+- le programme `.kora` minimal qui reproduit le problème,
+- la commande lancée (`kora build`, `kora run`, `kora check`…),
+- le résultat attendu et le résultat obtenu (texte ou capture).

@@ -1,0 +1,75 @@
+# Calculateur de Capacites Cognitives CORTEX — Kora natif f64 + CLI (0 CRT, 0 bibliotheque)
+# Reproduction directe de C:\IA\Cortex_graine_cellules\cortex\calculateur_capacites.py
+# Usage:
+#   calculateur_capacites_v2.exe --corpus ameliore --step 150000
+#   calculateur_capacites_v2.exe --corpus ancien
+
+fn formule_loss(step: i64, is_ancien: bool) -> f64
+    let s = step as f64
+    if is_ancien
+        return 1.65 + 48.0 * pow(s + 2000.0, -0.28)
+    return 1.45 + 32.0 * pow(s + 2000.0, -0.28)
+
+fn sigmoid(x: f64) -> f64
+    if x > 40.0
+        return 1.0
+    if x < -40.0
+        return 0.0
+    return 1.0 / (1.0 + exp(-x))
+
+fn eval_cap_pct(loss: f64, l_mid: f64, k: f64) -> f64
+    return 100.0 * sigmoid((l_mid - loss) * k)
+
+fn afficher_step(step: i64, is_ancien: bool) !io
+    let loss = formule_loss(step, is_ancien)
+    let c0 = eval_cap_pct(loss, 3.85, 3.5)
+    let c1 = eval_cap_pct(loss, 3.35, 3.8)
+    let c2 = eval_cap_pct(loss, 2.95, 4.0)
+    let c3 = eval_cap_pct(loss, 2.65, 4.2)
+    let c4 = eval_cap_pct(loss, 2.35, 4.0)
+    let c5 = eval_cap_pct(loss, 2.05, 3.6)
+    let score = (c0 * 1.0 + c1 * 1.2 + c2 * 1.5 + c3 * 1.6 + c4 * 1.8 + c5 * 2.0) / 9.1
+    print(step)
+    print(loss)
+    print(c0)
+    print(c1)
+    print(c2)
+    print(c3)
+    print(c4)
+    print(c5)
+    print(score)
+
+fn main() !io
+    let argc = arg_count()
+    let mut is_ancien = false
+    let mut single_step = 0
+    let mut i = 1
+    while i < argc
+        let a = arg_str(i)
+        if a == "--corpus" and i + 1 < argc
+            let prof = arg_str(i + 1)
+            if prof == "ancien"
+                is_ancien = true
+            i += 2
+        else if a == "--step" and i + 1 < argc
+            single_step = arg_int(i + 1)
+            i += 2
+        else
+            i += 1
+
+    if is_ancien
+        print("=== PROFIL: ancien (Kora f64 natif) ===")
+    else
+        print("=== PROFIL: ameliore (Kora f64 natif) ===")
+
+    if single_step > 0
+        afficher_step(single_step, is_ancien)
+    else
+        afficher_step(70000, is_ancien)
+        afficher_step(80000, is_ancien)
+        afficher_step(100000, is_ancien)
+        afficher_step(125000, is_ancien)
+        afficher_step(150000, is_ancien)
+        afficher_step(200000, is_ancien)
+        afficher_step(300000, is_ancien)
+        afficher_step(500000, is_ancien)
