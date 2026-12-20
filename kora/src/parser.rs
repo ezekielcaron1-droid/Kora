@@ -84,6 +84,7 @@ impl Parser {
 
     pub fn parse_program(&mut self) -> Result<Program, ParseError> {
         let mut imports: Vec<(String, Span)> = Vec::new();
+        let mut enums = Vec::new();
         let mut structs = Vec::new();
         let mut functions = Vec::new();
 
@@ -105,6 +106,7 @@ impl Parser {
                         }
                     }
                 }
+                TokenKind::Enum => enums.push(self.parse_enum()?),
                 TokenKind::Type => structs.push(self.parse_struct()?),
                 TokenKind::Fn => functions.push(self.parse_fn()?),
                 other => {
@@ -120,7 +122,38 @@ impl Parser {
             self.skip_newlines();
         }
 
-        Ok(Program { imports, structs, functions })
+        Ok(Program { imports, enums, structs, functions })
+    }
+
+    fn parse_enum(&mut self) -> Result<EnumDef, ParseError> {
+        let kw = self.expect(&TokenKind::Enum, "`enum`")?;
+        let (name, _) = self.expect_ident("nom d'enum")?;
+        self.skip_newlines();
+        self.expect(&TokenKind::Indent, "bloc indenté pour `enum`")?;
+        let mut variants = Vec::new();
+        self.skip_newlines();
+        while !matches!(self.peek_kind(), TokenKind::Dedent | TokenKind::Eof) {
+            let (vname, vspan) = self.expect_ident("nom de variante")?;
+            let mut fields = Vec::new();
+            if matches!(self.peek_kind(), TokenKind::LParen) {
+                self.advance();
+                while !matches!(self.peek_kind(), TokenKind::RParen | TokenKind::Eof) {
+                    fields.push(self.parse_type()?);
+                    if matches!(self.peek_kind(), TokenKind::Comma) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&TokenKind::RParen, "`)`")?;
+            }
+            variants.push(EnumVariant { name: vname, fields, span: vspan });
+            self.skip_newlines();
+        }
+        if matches!(self.peek_kind(), TokenKind::Dedent) {
+            self.advance();
+        }
+        Ok(EnumDef { name, variants, span: kw.span })
     }
 
     fn parse_struct(&mut self) -> Result<StructDef, ParseError> {
@@ -282,6 +315,35 @@ impl Parser {
         })
     }
 
+    fn parse_pattern(&mut self) -> Result<(Pattern, Span), ParseError> {
+        let (first, sp) = self.expect_ident("motif")?;
+        if first == "_" {
+            return Ok((Pattern::Wildcard, sp));
+        }
+        let (enum_name, variant) = if matches!(self.peek_kind(), TokenKind::Dot) {
+            self.advance();
+            let (v, _) = self.expect_ident("nom de variante")?;
+            (Some(first), v)
+        } else {
+            (None, first)
+        };
+        let mut bindings = Vec::new();
+        if matches!(self.peek_kind(), TokenKind::LParen) {
+            self.advance();
+            while !matches!(self.peek_kind(), TokenKind::RParen | TokenKind::Eof) {
+                let (b, _) = self.expect_ident("liaison de motif")?;
+                bindings.push(b);
+                if matches!(self.peek_kind(), TokenKind::Comma) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RParen, "`)`")?;
+        }
+        Ok((Pattern::Variant { enum_name, variant, bindings }, sp))
+    }
+
     fn parse_block(&mut self) -> Result<Vec<Stmt>, ParseError> {
         self.skip_newlines();
         self.expect(&TokenKind::Indent, "bloc indenté")?;
@@ -384,6 +446,34 @@ impl Parser {
                         span: kw.span,
                     })
                 }
+            }
+            TokenKind::Match => {
+                let kw = self.advance();
+                let scrutinee = self.parse_expr()?;
+                self.skip_newlines();
+                self.expect(&TokenKind::Indent, "bloc indenté pour `match`")?;
+                let mut arms = Vec::new();
+                self.skip_newlines();
+                while !matches!(self.peek_kind(), TokenKind::Dedent | TokenKind::Eof) {
+                    let (pattern, pspan) = self.parse_pattern()?;
+                    self.skip_newlines();
+                    self.expect(&TokenKind::Indent, "corps d'arm `match` indenté")?;
+                    let mut body = Vec::new();
+                    self.skip_newlines();
+                    while !matches!(self.peek_kind(), TokenKind::Dedent | TokenKind::Eof) {
+                        body.push(self.parse_stmt()?);
+                        self.skip_newlines();
+                    }
+                    if matches!(self.peek_kind(), TokenKind::Dedent) {
+                        self.advance();
+                    }
+                    arms.push(MatchArm { pattern, body, span: pspan });
+                    self.skip_newlines();
+                }
+                if matches!(self.peek_kind(), TokenKind::Dedent) {
+                    self.advance();
+                }
+                Ok(Stmt::Match { scrutinee, arms, span: kw.span })
             }
             TokenKind::Region => {
                 let kw = self.advance();
@@ -739,11 +829,36 @@ impl Parser {
                 TokenKind::Dot => {
                     self.advance();
                     let (field, span) = self.expect_ident("nom de champ")?;
-                    expr = Expr::Field {
-                        obj: Box::new(expr),
-                        field,
-                        span,
+                    let enum_name = match &expr {
+                        Expr::Var(n, _)
+                            if n.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false) =>
+                        {
+                            Some(n.clone())
+                        }
+                        _ => None,
                     };
+                    if let Some(enum_name) = enum_name {
+                        let mut args = Vec::new();
+                        if matches!(self.peek_kind(), TokenKind::LParen) {
+                            self.advance();
+                            while !matches!(self.peek_kind(), TokenKind::RParen | TokenKind::Eof) {
+                                args.push(self.parse_expr()?);
+                                if matches!(self.peek_kind(), TokenKind::Comma) {
+                                    self.advance();
+                                } else {
+                                    break;
+                                }
+                            }
+                            self.expect(&TokenKind::RParen, "`)`")?;
+                        }
+                        expr = Expr::EnumCtor { enum_name, variant: field, args, span };
+                    } else {
+                        expr = Expr::Field {
+                            obj: Box::new(expr),
+                            field,
+                            span,
+                        };
+                    }
                 }
                 TokenKind::LBracket => {
                     let tok = self.advance();

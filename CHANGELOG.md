@@ -38,6 +38,22 @@ dans ROADMAP.md.
   avec la correction attendue. Code inconnu → message listant les codes valides, sortie 1.
 - `kora` sans argument ou `--help` : ligne `explain` ajoutée à l'usage.
 
+### Modules, enums, `match`, `Option` / `Result` (VM pour les enums/match)
+- **Modules / imports** : `import "chemin.kora"` (alias `use`), chemins relatifs au fichier
+  importateur, imports imbriqués, déduplication par chemin canonique, cycles ignorés,
+  déclarations fusionnées, doublons de fonction/type refusés. Fonctionne en VM, PE et ELF.
+- **Enums** : `enum Nom` avec variantes `Variante` ou `Variante(T1, T2)` ; construction
+  `Nom.Variante(args)`.
+- **`match`** (instruction) : bras indentés `Nom.Variante(x, y)`, `Variante`, `_` ; premier bras
+  correspondant exécuté ; `break`/`continue`/`return` propagés.
+- **`Option` / `Result`** prédéfinis : `Option.Some(v)`, `Option.None`, `Result.Ok(v)`,
+  `Result.Err(e)`.
+- **Vérificateur** : nouveaux codes `E0212` (enum/variante inconnu), `E0213` (arité de
+  constructeur), `E0214` (liaisons de motif), `E0215` (motif incompatible avec le type testé),
+  ajoutés à `kora explain`.
+- **Backend natif** : refuse explicitement `match` et les enums (`backend natif`, VM seulement
+  pour l'instant). Nouveau cas différentiel `native_rejects_enum_match`.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.

@@ -75,8 +75,40 @@ impl Effect {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub imports: Vec<(String, Span)>,
+    pub enums: Vec<EnumDef>,
     pub structs: Vec<StructDef>,
     pub functions: Vec<FnDef>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<EnumVariant>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumVariant {
+    pub name: String,
+    pub fields: Vec<Type>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub body: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum Pattern {
+    Wildcard,
+    Variant {
+        enum_name: Option<String>,
+        variant: String,
+        bindings: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -154,6 +186,11 @@ pub enum Stmt {
         body: Vec<Stmt>,
         span: Span,
     },
+    Match {
+        scrutinee: Expr,
+        arms: Vec<MatchArm>,
+        span: Span,
+    },
     Region {
         name: String,
         body: Vec<Stmt>,
@@ -210,6 +247,12 @@ pub enum Expr {
         args: Vec<Expr>,
         span: Span,
     },
+    EnumCtor {
+        enum_name: String,
+        variant: String,
+        args: Vec<Expr>,
+        span: Span,
+    },
     Field {
         obj: Box<Expr>,
         field: String,
@@ -249,6 +292,7 @@ impl Expr {
             | Expr::Unary { span: s, .. }
             | Expr::Binary { span: s, .. }
             | Expr::Call { span: s, .. }
+            | Expr::EnumCtor { span: s, .. }
             | Expr::Field { span: s, .. }
             | Expr::Index { span: s, .. }
             | Expr::Cast { span: s, .. }

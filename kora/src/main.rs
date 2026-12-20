@@ -65,6 +65,10 @@ fn explain_code(code: &str) -> Option<&'static str> {
         "E0313" => "E0313 — Effet `!alloc` manquant.\n  La fonction alloue (`vec[...]`, `table[...]`) sans déclarer `!alloc`. Ajoutez `!alloc`.",
         "E0314" => "E0314 — Effet `!mut` manquant.\n  La fonction modifie un état (variable globale ou paramètre) sans déclarer `!mut`.",
         "E0315" => "E0315 — Effet `!ffi` manquant.\n  `win(...)`, `mem_alloc`, `mem_load*`, `mem_store*`, `fn_addr` et `ptr_str` exigent `!ffi`\n  dans la signature de la fonction appelante : `fn main() !io !ffi`.",
+        "E0212" => "E0212 - Enum ou variante inconnu.\n  Verifiez le nom de l'enum (ex. Shape, Option, Result) et de la variante.\n  Les variantes d'un enum doivent etre declarees dans son bloc `enum`.",
+        "E0213" => "E0213 - Nombre d'arguments incorrect pour une variante.\n  `Nom.Variante(a, b)` doit recevoir exactement le nombre de champs declares pour la variante.",
+        "E0214" => "E0214 - Nombre de liaisons incorrect dans un motif `match`.\n  `Nom.Variante(x, y)` doit lier exactement le nombre de champs de la variante.",
+        "E0215" => "E0215 - Motif incompatible avec le type de la valeur.\n  La variante citee n'appartient pas a l'enum de l'expression testee dans `match`.",
         _ => return None,
     })
 }

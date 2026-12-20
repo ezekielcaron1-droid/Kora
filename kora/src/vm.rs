@@ -32,6 +32,11 @@ pub enum Value {
     Bool(bool),
     Str(String),
     Unit,
+    Enum {
+        enum_name: String,
+        variant: String,
+        fields: Vec<Value>,
+    },
     Table(Rc<RefCell<SoaTable>>),
     VecInt(Rc<RefCell<Vec<i64>>>),
     VecFloat(Rc<RefCell<Vec<f64>>>),
@@ -83,6 +88,14 @@ impl Value {
             Value::Bool(b) => if *b { "1".to_string() } else { "0".to_string() },
             Value::Str(s) => s.clone(),
             Value::Unit => "unit".to_string(),
+            Value::Enum { enum_name, variant, fields } => {
+                if fields.is_empty() {
+                    format!("{}.{}", enum_name, variant)
+                } else {
+                    let parts: Vec<String> = fields.iter().map(Value::to_display).collect();
+                    format!("{}.{}({})", enum_name, variant, parts.join(", "))
+                }
+            }
             Value::Table(t) => format!("table[{}](len={})", t.borrow().struct_name, t.borrow().len),
             Value::VecInt(v) => format!("vec[i64](len={})", v.borrow().len()),
             Value::VecFloat(v) => format!("vec[f64](len={})", v.borrow().len()),
@@ -808,6 +821,38 @@ impl<'a> Vm<'a> {
                 }
                 Ok(Flow::None)
             }
+            Stmt::Match { scrutinee, arms, .. } => {
+                let val = self.eval_expr(scrutinee, env)?;
+                for arm in arms {
+                    let mut bindings: Vec<(String, Value)> = Vec::new();
+                    let matched = match &arm.pattern {
+                        Pattern::Wildcard => true,
+                        Pattern::Variant { enum_name, variant, bindings: names } => {
+                            if let Value::Enum { enum_name: en, variant: ev, fields } = &val {
+                                let name_ok = enum_name.as_ref().map(|n| n == en).unwrap_or(true);
+                                if name_ok && ev == variant {
+                                    for (i, b) in names.iter().enumerate() {
+                                        bindings.push((b.clone(), fields.get(i).cloned().unwrap_or(Value::Unit)));
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            }
+                        }
+                    };
+                    if matched {
+                        let mut arm_env = env.clone();
+                        for (b, v) in bindings {
+                            arm_env.insert(b, v);
+                        }
+                        return self.exec_block(&arm.body, &mut arm_env);
+                    }
+                }
+                Ok(Flow::None)
+            }
             Stmt::Region { body, .. } => self.exec_block(body, env),
             Stmt::Return { value, .. } => {
                 let v = match value {
@@ -871,6 +916,17 @@ impl<'a> Vm<'a> {
                     eval_args.push(self.eval_expr(a, env)?);
                 }
                 self.call_fn(name, eval_args)
+            }
+            Expr::EnumCtor { enum_name, variant, args, .. } => {
+                let mut fields = Vec::with_capacity(args.len());
+                for a in args {
+                    fields.push(self.eval_expr(a, env)?);
+                }
+                Ok(Value::Enum {
+                    enum_name: enum_name.clone(),
+                    variant: variant.clone(),
+                    fields,
+                })
             }
             Expr::Field { obj, field, .. } => {
                 let o = self.eval_expr(obj, env)?;

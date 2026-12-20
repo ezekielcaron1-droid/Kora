@@ -4724,6 +4724,9 @@ impl<'a> Codegen<'a> {
                 }
                 Err("`for ... in ...` : itérable non supporté par le backend natif".to_string())
             }
+            Stmt::Match { .. } => {
+                return Err("`match` : non supporte par le backend natif (utilisez `kora run`)".to_string());
+            }
             Stmt::Region { body, .. } => {
                 // `region`: buffers allocated inside the block are released when the block ends.
                 // (A `return`/`break`/`continue` leaving the region skips this free; the function
@@ -6080,6 +6083,12 @@ impl<'a> Codegen<'a> {
                 }
                 Ok(())
             }
+            Expr::EnumCtor { enum_name, .. } => {
+                return Err(format!(
+                    "enum `{}` : non supporte par le backend natif (utilisez `kora run`)",
+                    enum_name
+                ));
+            }
             Expr::Field { obj, field, .. } => {
                 if let Expr::Var(name, _) = obj.as_ref() {
                     if field == "len" {
@@ -7322,6 +7331,12 @@ fn collect_var_stats_depth(
             }
             Stmt::ForIn { body, .. } => {
                 collect_var_stats_depth(body, refs, decls, weight.saturating_mul(8));
+            }
+            Stmt::Match { scrutinee, arms, .. } => {
+                collect_expr_var_refs(scrutinee, refs, weight);
+                for a in arms {
+                    collect_var_stats_depth(&a.body, refs, decls, weight);
+                }
             }
             Stmt::Region { body, .. } => {
                 collect_var_stats_depth(body, refs, decls, weight);

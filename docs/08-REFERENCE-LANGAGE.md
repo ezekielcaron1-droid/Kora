@@ -82,6 +82,37 @@ fn main() !io
   programmes fonctionnent en VM (`kora run`). En revanche, `for x in vec` est compilé
   nativement (index + chargement de l'élément ; `vec[u8]` rétréci, `vec[f64]` et `vec[i64]`).
 
+## 5 bis. Enums, `match`, `Option` et `Result`
+
+```kora
+enum Shape
+    Circle(i64)
+    Rect(i64, i64)
+    Empty
+
+fn area(s: Shape) -> i64
+    match s
+        Shape.Circle(r)
+            return 3 * r * r
+        Shape.Rect(w, h)
+            return w * h
+        _
+            return 0
+    return -1
+```
+
+- `enum Nom` déclare des variantes avec ou sans champs. Construction : `Nom.Variante(args)`
+  (le nom d'enum commence par une majuscule ; `p.x` en minuscule reste un accès de champ).
+- `match expr` est une **instruction** : chaque bras est un motif indenté suivi d'un bloc
+  indenté. Les motifs sont `Nom.Variante`, `Variante`, `Nom.Variante(x, y)` ou `_`.
+  Le premier bras qui correspond s'exécute (`break`/`continue`/`return` s'y propagent).
+- `Option` (`Option.Some(v)` / `Option.None`) et `Result` (`Result.Ok(v)` / `Result.Err(e)`)
+  sont des enums prédéfinis, utilisables comme types de retour (`-> Option`, `-> Result`).
+- Erreurs : `E0212` variante/enum inconnu, `E0213` arité de constructeur, `E0214` liaisons
+  du motif, `E0215` motif incompatible avec le type testé.
+- Le backend natif refuse `match` et les constructions d'enum par une erreur `backend natif`
+  explicite : ces programmes s'exécutent en VM (`kora run`).
+
 ## 6. Fonctions, paramètres et effets
 
 ```kora
@@ -294,7 +325,7 @@ dans [SECURITY.md](../SECURITY.md).
 Erreurs du **backend natif** (pas des codes `E0xxx` : message `Erreur backend natif x86-64: …`
 à `kora build`, code de sortie 1 ; la VM exécute le programme) : itération sur une table hors
 du motif vectorisé particules, assignation de champ hors motif, accès de champ
-non résolu. Le message contient « backend natif ».
+non résolu, `match`/enums (`Enum. Variante(...)`). Le message contient « backend natif ».
 
 Les types `?` (inconnus, ex. retour de `win(...)`) sont acceptés partout ; `print` et `win`
 sont variadiques. Les codes sont testés dans `tests/test_typecheck.py`.
@@ -353,7 +384,9 @@ kora build <fichier.kora> [--target windows|linux] [-o sortie]
 - Pas de `vec` redimensionnables, pas de `map`/`dict`, pas de `str_split`.
 - Pas de grands entiers, pas de conversion `f64` ↔ `str`.
 - Pas d'opérateurs composés `%= &= |= ^= <<= >>=`.
-- Pas de génériques, closures, méthodes (`s.upper()`), `match`, modules, `async`.
+- Pas de génériques, closures, méthodes (`s.upper()`), `async`.
+- Enums, `match`, `Option`/`Result` et `import` existent (section 5 bis) ; le backend natif
+  refuse encore `match` et les enums (`backend natif`), ils s'exécutent en VM.
 - `i64` enveloppant sans piège ; `i64::MIN / -1` enveloppe comme la VM (voir `SECURITY.md`).
 - Backend natif limité pour les tables/structures : seul le motif vectorisé particules est
   compilé, et `for x in vec` est compilé nativement ; le reste (`for p in table` autre,

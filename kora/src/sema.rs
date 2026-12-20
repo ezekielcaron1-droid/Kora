@@ -147,6 +147,23 @@ pub fn check(program: &Program) -> CheckReport {
         }
     }
 
+
+    let mut enums: HashMap<String, &EnumDef> = HashMap::new();
+    for e in &program.enums {
+        if structs.contains_key(&e.name) || enums.contains_key(&e.name) {
+            diagnostics.push(Diagnostic {
+                code: "E0101",
+                severity: "error",
+                span: e.span,
+                message: format!("Type `{}` déjà défini", e.name),
+                hint: Some("Renommez ou supprimez la définition dupliquée.".to_string()),
+                patch_line: None,
+                patch_with: None,
+            });
+        } else {
+            enums.insert(e.name.clone(), e);
+        }
+    }
     // Collect function signatures + builtins
     let mut fns: HashMap<String, FnSig> = HashMap::new();
     fns.insert(
@@ -563,6 +580,7 @@ pub fn check(program: &Program) -> CheckReport {
             fn_line: f.span.line,
             declared: &declared,
             structs: &structs,
+            enums: &enums,
             fns: &fns,
             ret_ty: &f.ret_ty,
             diagnostics: &mut diagnostics,
@@ -606,6 +624,7 @@ struct FnCtx<'a> {
     fn_line: usize,
     declared: &'a HashSet<Effect>,
     structs: &'a HashMap<String, &'a StructDef>,
+    enums: &'a HashMap<String, &'a EnumDef>,
     fns: &'a HashMap<String, FnSig>,
     ret_ty: &'a Type,
     diagnostics: &'a mut Vec<Diagnostic>,
@@ -616,6 +635,29 @@ struct FnCtx<'a> {
 }
 
 impl<'a> FnCtx<'a> {
+    fn variant_fields(&self, enum_name: &str, variant: &str) -> Option<Vec<Type>> {
+        match enum_name {
+            "Option" => match variant {
+                "Some" => Some(vec![Type::Unknown]),
+                "None" => Some(Vec::new()),
+                _ => None,
+            },
+            "Result" => match variant {
+                "Ok" | "Err" => Some(vec![Type::Unknown]),
+                _ => None,
+            },
+            _ => self
+                .enums
+                .get(enum_name)
+                .and_then(|e| e.variants.iter().find(|v| v.name == variant))
+                .map(|v| v.fields.clone()),
+        }
+    }
+
+    fn enum_known(&self, enum_name: &str) -> bool {
+        matches!(enum_name, "Option" | "Result") || self.enums.contains_key(enum_name)
+    }
+
     fn require_effect(&mut self, eff: Effect, span: Span, reason: &str) {
         if !self.declared.contains(&eff) && self.reported_effects.insert(eff) {
             self.diagnostics.push(Diagnostic {
@@ -939,6 +981,92 @@ impl<'a> FnCtx<'a> {
                     }
                 }
             }
+            Stmt::Match { scrutinee, arms, .. } => {
+                let scrut_ty = self.check_expr(scrutinee, env);
+                let scrut_enum = match &scrut_ty {
+                    Type::Named(n) => Some(n.clone()),
+                    _ => None,
+                };
+                for arm in arms {
+                    let mut body_env = env.clone();
+                    match &arm.pattern {
+                        Pattern::Wildcard => {}
+                        Pattern::Variant { enum_name, variant, bindings } => {
+                            let mut resolved = enum_name.clone();
+                            if resolved.is_none() {
+                                if let Some(se) = &scrut_enum {
+                                    if self.variant_fields(se, variant).is_some() {
+                                        resolved = Some(se.clone());
+                                    }
+                                }
+                                if resolved.is_none() {
+                                    if self.variant_fields("Option", variant).is_some() {
+                                        resolved = Some("Option".to_string());
+                                    } else if self.variant_fields("Result", variant).is_some() {
+                                        resolved = Some("Result".to_string());
+                                    }
+                                }
+                            }
+                            if let Some(se) = &scrut_enum {
+                                if let Some(re) = &resolved {
+                                    if se != re {
+                                        self.diagnostics.push(Diagnostic {
+                                            code: "E0215",
+                                            severity: "error",
+                                            span: arm.span,
+                                            message: format!(
+                                                "Motif `{}.{}` incompatible avec la valeur de type `{}`",
+                                                re, variant, se
+                                            ),
+                                            hint: None,
+                                            patch_line: None,
+                                            patch_with: None,
+                                        });
+                                    }
+                                }
+                            }
+                            match resolved.as_deref().and_then(|e| self.variant_fields(e, variant)) {
+                                Some(fields) => {
+                                    if bindings.len() != fields.len() {
+                                        self.diagnostics.push(Diagnostic {
+                                            code: "E0214",
+                                            severity: "error",
+                                            span: arm.span,
+                                            message: format!(
+                                                "Variante `{}` : {} liaison(s) attendue(s), {} trouvée(s)",
+                                                variant,
+                                                fields.len(),
+                                                bindings.len()
+                                            ),
+                                            hint: None,
+                                            patch_line: None,
+                                            patch_with: None,
+                                        });
+                                    }
+                                    for (i, b) in bindings.iter().enumerate() {
+                                        let bt = fields.get(i).cloned().unwrap_or(Type::Unknown);
+                                        body_env.insert(b.clone(), (bt, false));
+                                    }
+                                }
+                                None => {
+                                    self.diagnostics.push(Diagnostic {
+                                        code: "E0212",
+                                        severity: "error",
+                                        span: arm.span,
+                                        message: format!("Variante `{}` inconnue", variant),
+                                        hint: Some("Vérifiez le nom de la variante ou de l'enum.".to_string()),
+                                        patch_line: None,
+                                        patch_with: None,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    for st in &arm.body {
+                        self.check_stmt(st, &mut body_env);
+                    }
+                }
+            }
             Stmt::Expr { expr, .. } => {
                 let _ = self.check_expr(expr, env);
             }
@@ -1157,6 +1285,69 @@ impl<'a> FnCtx<'a> {
                     }
                 }
             }
+            Expr::EnumCtor { enum_name, variant, args, span } => {
+                let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(a, env)).collect();
+                if !self.enum_known(enum_name) {
+                    self.diagnostics.push(Diagnostic {
+                        code: "E0212",
+                        severity: "error",
+                        span: *span,
+                        message: format!("Enum `{}` inconnu", enum_name),
+                        hint: None,
+                        patch_line: None,
+                        patch_with: None,
+                    });
+                    return Type::Unknown;
+                }
+                match self.variant_fields(enum_name, variant) {
+                    Some(fields) => {
+                        if args.len() != fields.len() {
+                            self.diagnostics.push(Diagnostic {
+                                code: "E0213",
+                                severity: "error",
+                                span: *span,
+                                message: format!(
+                                    "Variante `{}.{}` : {} argument(s) attendu(s), {} fourni(s)",
+                                    enum_name, variant, fields.len(), args.len()
+                                ),
+                                hint: None,
+                                patch_line: None,
+                                patch_with: None,
+                            });
+                        } else {
+                            for (at, ft) in arg_tys.iter().zip(fields.iter()) {
+                                if !type_compatible(ft, at) {
+                                    self.diagnostics.push(Diagnostic {
+                                        code: "E0303",
+                                        severity: "error",
+                                        span: args[arg_tys.iter().position(|x| x == at).unwrap_or(0)].span(),
+                                        message: format!(
+                                            "Variante `{}.{}` : type `{}` attendu, trouvé `{}`",
+                                            enum_name, variant, ft.to_kora(), at.to_kora()
+                                        ),
+                                        hint: None,
+                                        patch_line: None,
+                                        patch_with: None,
+                                    });
+                                }
+                            }
+                        }
+                        Type::Named(enum_name.clone())
+                    }
+                    None => {
+                        self.diagnostics.push(Diagnostic {
+                            code: "E0212",
+                            severity: "error",
+                            span: *span,
+                            message: format!("Variante `{}.{}` inconnue", enum_name, variant),
+                            hint: None,
+                            patch_line: None,
+                            patch_with: None,
+                        });
+                        Type::Unknown
+                    }
+                }
+            }
             Expr::Field { obj, field, span } => {
                 let ot = self.check_expr(obj, env);
                 match ot {
@@ -1288,6 +1479,7 @@ fn stmt_has_io(stmt: &Stmt) -> bool {
             start, end, body, ..
         } => expr_has_io(start) || expr_has_io(end) || body.iter().any(stmt_has_io),
         Stmt::ForIn { iter, body, .. } => expr_has_io(iter) || body.iter().any(stmt_has_io),
+        Stmt::Match { scrutinee, arms, .. } => expr_has_io(scrutinee) || arms.iter().any(|a| a.body.iter().any(stmt_has_io)),
         Stmt::Region { body, .. } => body.iter().any(stmt_has_io),
         Stmt::Return { value, .. } => value.as_ref().map(expr_has_io).unwrap_or(false),
         Stmt::Break(_) | Stmt::Continue(_) => false,
@@ -1315,6 +1507,7 @@ fn expr_has_io(expr: &Expr) -> bool {
         Expr::Binary { lhs, rhs, .. } => expr_has_io(lhs) || expr_has_io(rhs),
         Expr::Unary { rhs, .. } => expr_has_io(rhs),
         Expr::Cast { expr, .. } => expr_has_io(expr),
+        Expr::EnumCtor { args, .. } => args.iter().any(expr_has_io),
         Expr::Field { obj, .. } => expr_has_io(obj),
         Expr::Index { obj, index, .. } => expr_has_io(obj) || expr_has_io(index),
         Expr::TableNew { count, .. } => expr_has_io(count),

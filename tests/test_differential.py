@@ -67,6 +67,11 @@ NATIVE_UNSUPPORTED = [
         "type P\n    x: f32\n    y: f32\nfn get(p: P) -> f32\n    return p.x\nfn main() !io\n    print(0)\n",
         "0",
     ),
+    (
+        "native_rejects_enum_match",
+        'enum Shape\n    Circle(i64)\n    Empty\nfn area(s: Shape) -> i64\n    match s\n        Shape.Circle(r)\n            return 3 * r * r\n        Shape.Empty\n            return 0\n    return -1\nfn get(x: i64) -> Option\n    if x == 1\n        return Option.Some(5)\n    return Option.None\nfn main() !io\n    print(area(Shape.Circle(2)))\n    let o = get(0)\n    match o\n        Option.Some(v)\n            print(v)\n        Option.None\n            print(-1)\n',
+        "12\n-1",
+    ),
 ]
 
 # Arguments CLI par fichier du depot (en plus du chemin du programme)

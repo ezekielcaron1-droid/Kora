@@ -2,6 +2,18 @@ use crate::ast::*;
 
 pub fn format_program(program: &Program) -> String {
     let mut out = String::new();
+    for e in &program.enums {
+        out.push_str(&format!("enum {}\n", e.name));
+        for v in &e.variants {
+            if v.fields.is_empty() {
+                out.push_str(&format!("    {}\n", v.name));
+            } else {
+                let fs: Vec<String> = v.fields.iter().map(|t| t.to_kora()).collect();
+                out.push_str(&format!("    {}({})\n", v.name, fs.join(", ")));
+            }
+        }
+        out.push('\n');
+    }
     for s in &program.structs {
         out.push_str(&format!("type {}\n", s.name));
         for f in &s.fields {
@@ -125,6 +137,29 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
                 fmt_stmt(s, indent + 1, out);
             }
         }
+        Stmt::Match { scrutinee, arms, .. } => {
+            out.push_str(&format!("{}match {}\n", pad, fmt_expr(scrutinee)));
+            for arm in arms {
+                let pat = match &arm.pattern {
+                    Pattern::Wildcard => "_".to_string(),
+                    Pattern::Variant { enum_name, variant, bindings } => {
+                        let head = match enum_name {
+                            Some(e) => format!("{}.{}", e, variant),
+                            None => variant.clone(),
+                        };
+                        if bindings.is_empty() {
+                            head
+                        } else {
+                            format!("{}({})", head, bindings.join(", "))
+                        }
+                    }
+                };
+                out.push_str(&format!("{}{}\n", "    ".repeat(indent + 1), pat));
+                for st in &arm.body {
+                    fmt_stmt(st, indent + 2, out);
+                }
+            }
+        }
         Stmt::Region { name, body, .. } => {
             out.push_str(&format!("{}region {}\n", pad, name));
             for s in body {
@@ -178,6 +213,14 @@ fn fmt_expr(expr: &Expr) -> String {
         Expr::Call { name, args, .. } => {
             let parts: Vec<String> = args.iter().map(fmt_expr).collect();
             format!("{}({})", name, parts.join(", "))
+        }
+        Expr::EnumCtor { enum_name, variant, args, .. } => {
+            if args.is_empty() {
+                format!("{}.{}", enum_name, variant)
+            } else {
+                let parts: Vec<String> = args.iter().map(fmt_expr).collect();
+                format!("{}.{}({})", enum_name, variant, parts.join(", "))
+            }
         }
         Expr::Field { obj, field, .. } => format!("{}.{}", fmt_expr(obj), field),
         Expr::Index { obj, index, .. } => format!("{}[{}]", fmt_expr(obj), fmt_expr(index)),
