@@ -14,47 +14,144 @@ pub fn format_program(program: &Program) -> String {
         }
         out.push('\n');
     }
+    let mut first = true;
     for s in &program.structs {
-        out.push_str(&format!("type {}\n", s.name));
-        for f in &s.fields {
-            out.push_str(&format!("    {}: {}\n", f.name, f.ty.to_kora()));
+        if s.name.contains('.') {
+            continue;
         }
-        out.push('\n');
-    }
-    for (i, f) in program.functions.iter().enumerate() {
-        if i > 0 {
+        if !first {
             out.push('\n');
         }
-        out.push_str(&format!("fn {}", f.name));
-        if !f.type_params.is_empty() {
-            out.push_str(&format!("[{}]", f.type_params.join(", ")));
+        first = false;
+        fmt_struct_body(&mut out, s, &s.name, 0);
+    }
+    for f in &program.functions {
+        if f.name.contains('.') {
+            continue;
         }
-        out.push('(');
-        for (pi, p) in f.params.iter().enumerate() {
-            if pi > 0 {
-                out.push_str(", ");
+        if !first {
+            out.push('\n');
+        }
+        first = false;
+        fmt_fn_body(&mut out, f, &f.name, 0);
+    }
+    // Modules : regrouper les éléments qualifiés `mod.item` par module (ordre d'apparition).
+    let mut top_modules: Vec<String> = Vec::new();
+    for name in program
+        .structs
+        .iter()
+        .map(|s| &s.name)
+        .chain(program.functions.iter().map(|f| &f.name))
+    {
+        if let Some((m, _)) = name.split_once('.') {
+            if !top_modules.iter().any(|x| x == m) {
+                top_modules.push(m.to_string());
             }
-            if p.is_mut {
-                out.push_str("mut ");
-            }
-            out.push_str(&format!("{}: {}", p.name, p.ty.to_kora()));
-        }
-        out.push(')');
-        if f.ret_ty != Type::Unit {
-            out.push_str(&format!(" -> {}", f.ret_ty.to_kora()));
-        }
-        for eff in &f.effects {
-            out.push_str(&format!(" !{}", eff.as_str()));
-        }
-        out.push('\n');
-        for req in &f.requires {
-            out.push_str(&format!("    requires {}\n", fmt_expr(req)));
-        }
-        for stmt in &f.body {
-            fmt_stmt(stmt, 1, &mut out);
         }
     }
+    let structs_ref: Vec<&StructDef> = program.structs.iter().collect();
+    let fns_ref: Vec<&FnDef> = program.functions.iter().collect();
+    for m in top_modules {
+        if !first {
+            out.push('\n');
+        }
+        first = false;
+        out.push_str(&format!("mod {}\n", m));
+        fmt_module_items(&mut out, &m, &structs_ref, &fns_ref, 1);
+    }
     out
+}
+
+fn fmt_struct_body(out: &mut String, s: &StructDef, name: &str, indent: usize) {
+    let pad = "    ".repeat(indent);
+    out.push_str(&pad);
+    if s.is_pub {
+        out.push_str("pub ");
+    }
+    out.push_str(&format!("type {}\n", name));
+    for f in &s.fields {
+        out.push_str(&format!("{}    {}: {}\n", pad, f.name, f.ty.to_kora()));
+    }
+}
+
+fn fmt_fn_body(out: &mut String, f: &FnDef, name: &str, indent: usize) {
+    let pad = "    ".repeat(indent);
+    out.push_str(&pad);
+    if f.is_pub {
+        out.push_str("pub ");
+    }
+    out.push_str(&format!("fn {}", name));
+    if !f.type_params.is_empty() {
+        out.push_str(&format!("[{}]", f.type_params.join(", ")));
+    }
+    out.push('(');
+    for (pi, p) in f.params.iter().enumerate() {
+        if pi > 0 {
+            out.push_str(", ");
+        }
+        if p.is_mut {
+            out.push_str("mut ");
+        }
+        out.push_str(&format!("{}: {}", p.name, p.ty.to_kora()));
+    }
+    out.push(')');
+    if f.ret_ty != Type::Unit {
+        out.push_str(&format!(" -> {}", f.ret_ty.to_kora()));
+    }
+    for eff in &f.effects {
+        out.push_str(&format!(" !{}", eff.as_str()));
+    }
+    out.push('\n');
+    for req in &f.requires {
+        out.push_str(&format!("{}    requires {}\n", pad, fmt_expr(req)));
+    }
+    for stmt in &f.body {
+        fmt_stmt(stmt, indent + 1, out);
+    }
+}
+
+fn fmt_module_items(
+    out: &mut String,
+    prefix: &str,
+    structs: &[&StructDef],
+    fns: &[&FnDef],
+    indent: usize,
+) {
+    let pad = "    ".repeat(indent);
+    let head = format!("{}.", prefix);
+    for s in structs {
+        if let Some(rest) = s.name.strip_prefix(&head) {
+            if !rest.contains('.') {
+                fmt_struct_body(out, s, rest, indent);
+            }
+        }
+    }
+    for f in fns {
+        if let Some(rest) = f.name.strip_prefix(&head) {
+            if !rest.contains('.') {
+                fmt_fn_body(out, f, rest, indent);
+            }
+        }
+    }
+    let mut subs: Vec<String> = Vec::new();
+    for name in structs
+        .iter()
+        .map(|s| &s.name)
+        .chain(fns.iter().map(|f| &f.name))
+    {
+        if let Some(rest) = name.strip_prefix(&head) {
+            if let Some((sub, _)) = rest.split_once('.') {
+                if !subs.iter().any(|x| x == sub) {
+                    subs.push(sub.to_string());
+                }
+            }
+        }
+    }
+    for sub in subs {
+        out.push_str(&format!("{}mod {}\n", pad, sub));
+        let full = format!("{}.{}", prefix, sub);
+        fmt_module_items(out, &full, structs, fns, indent + 1);
+    }
 }
 
 fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {

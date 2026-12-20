@@ -105,6 +105,21 @@ dans ROADMAP.md.
 - `kora fmt` restitue `v[a..b]` et `slice[T]`.
 - Backend natif : refus explicite (`backend natif`) ; cas différentiel `native_rejects_slice`.
 
+### Modules `mod` / `pub`
+- Blocs `mod nom` indentés (imbricables) : `pub fn`, `fn`, `pub type`, `type`, `mod` ; noms
+  qualifiés `math.square`, `math.Vec2`, `outer.inner.two`.
+- Visibilité : sans `pub`, un élément n'est utilisable que depuis son module ; nouveau code
+  `E0220` (fonction ou type privé hors de son module), ajouté à `kora explain`.
+- Appels qualifiés `nom.fonction(args)` (chemins imbriqués), littéraux `nom.Type { ... }`,
+  types qualifiés `nom.Type` en annotation/paramètre/retour.
+- `kora fmt` reconstruit les blocs `mod` (imbrication et `pub` conservés) ; la sortie
+  reformatée reste exécutable.
+- Backend natif : les fonctions de module simples sont compilées (même sortie que la VM,
+  cas différentiel `modules_pub`) ; les types de module restent VM uniquement (rejet
+  explicite, cas `native_rejects_mod_struct`).
+- Limites : pas de résolution relative entre éléments d'un même module (`math.secret()`),
+  `enum` dans un `mod` refusé explicitement, imports entre fichiers toujours à plat.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.

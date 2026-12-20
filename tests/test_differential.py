@@ -51,6 +51,8 @@ SNIPPETS = [
     ("vec_forin_control", "fn main() !io\n    let mut a = vec[i64](6, 0)\n    for i in 0..6\n        a[i] = i * 10\n    let mut s = 0\n    for x in a\n        if x == 20\n            continue\n        if x == 50\n            break\n        s += x\n    print(s)\n"),
     ("vec_forin_u8_float", "fn main() !io\n    let mut flags = vec[i64](5, 0)\n    flags[1] = 1\n    flags[4] = 1\n    let mut on = 0\n    for b in flags\n        on += b\n    print(on)\n    let mut fs = vec[f64](3, 0.0)\n    fs[0] = 1.5\n    fs[1] = 2.5\n    fs[2] = 4.0\n    let mut total = 0.0\n    for x in fs\n        total += x\n    print(total)\n"),
 
+    ("modules_pub", "mod math\n    pub fn square(x: i64) -> i64\n        return x * x\n\n    pub fn addmul(a: i64, b: i64) -> i64\n        return a + b * 2\n\nmod outer\n    pub fn one() -> i64\n        return 1\n\n    mod inner\n        pub fn two() -> i64\n            return 2\n\nfn main() !io\n    print(math.square(5))\n    print(math.addmul(3, 4))\n    print(outer.one())\n    print(outer.inner.two())\n"),
+
 ]
 
 # Constructions que la VM execute mais que le backend natif refuse explicitement
@@ -91,6 +93,11 @@ NATIVE_UNSUPPORTED = [
         "native_rejects_slice",
         'fn main() !io\n    let mut v = vec[i64](5, 0)\n    for i in 0..5\n        v[i] = i * 2\n    let mut s = v[1..4]\n    print(s.len)\n    print(s[0])\n    print(s[2])\n    s[1] = 50\n    print(v[2])\n    let mut acc = 0\n    for x in s\n        acc += x\n    print(acc)\n',
         "3\n2\n6\n50\n58",
+    ),
+    (
+        "native_rejects_mod_struct",
+        'mod math\n    pub type Vec2\n        x: i64\n        y: i64\n\n    pub fn dot(a: math.Vec2, b: math.Vec2) -> i64\n        return a.x * b.x + a.y * b.y\n\nfn main() !io\n    let v = math.Vec2 { x: 1, y: 2 }\n    print(math.dot(v, v))\n',
+        "5",
     ),
 ]
 

@@ -199,6 +199,66 @@ fn main() !io
   au lieu de produire un binaire faux. Limites : pas de `slice` de `str`, pas de bornes
   ouvertes (`v[1..]`).
 
+## 5 septies. Modules `mod` et visibilité `pub`
+
+```kora
+mod math
+    pub fn square(x: i64) -> i64
+        return x * x
+
+    pub fn cube(x: i64) -> i64
+        return math.square(x) * x
+
+    fn secret() -> i64          # privé : inaccessible hors de `math`
+        return 42
+
+    pub fn safe_secret() -> i64
+        return math.secret()
+
+    pub type Vec2
+        x: i64
+        y: i64
+
+    pub fn dot(a: math.Vec2, b: math.Vec2) -> i64
+        return a.x * b.x + a.y * b.y
+
+mod outer
+    pub fn one() -> i64
+        return 1
+
+    mod inner
+        pub fn two() -> i64
+            return 2
+
+fn main() !io
+    print(math.square(5))           # 25
+    print(math.cube(3))             # 27
+    let v = math.Vec2 { x: 1, y: 2 }
+    print(math.dot(v, v))           # 5
+    print(outer.inner.two())        # 2
+```
+
+- `mod nom` ouvre un bloc indenté d'éléments `fn`, `type` et `mod` imbriqués. Les noms sont
+  qualifiés par le chemin du module : `math.square`, `math.Vec2`, `outer.inner.two`.
+- `pub` rend un élément visible hors de son module ; sans `pub`, l'élément n'est utilisable
+  que depuis l'intérieur du module (`E0220` sinon : fonction ou type privé). Le `pub` d'un
+  `mod` imbriqué ne rend pas ses contenus publics : chaque élément porte son propre `pub`.
+- Appels qualifiés `nom.fonction(args)` (chemins imbriqués acceptés) ; littéraux qualifiés
+  `nom.Type { champ: valeur }` ; types qualifiés `nom.Type` dans les annotations, paramètres
+  et retours.
+- Les modules sont **mis à plat** à la compilation (les noms sont préfixés) : ils n'isolent
+  ni les variables globales (il n'y en a pas) ni les effets. `import "chemin.kora"` et `mod`
+  peuvent être combinés ; les doublons de nom qualifié sont refusés.
+- Vérificateur : `E0220` élément privé ou type privé utilisé hors de son module ; `E0302`
+  fonction inconnue pour un `math.nope()` inexistant.
+- `kora fmt` reconstruit les blocs `mod` (imbrication et `pub` conservés).
+- Backend natif : les fonctions de module (sans type/struct de module) sont compilées et
+  produisent le même résultat que la VM ; les types de module s'exécutent en VM et sont
+  refusés explicitement en natif (accès aux champs).
+- Limite : pas de résolution relative implicite entre éléments d'un même module (écrire
+  `math.secret()` et non `secret()`) ; `enum` dans un `mod` refusé explicitement ; les
+  imports entre fichiers restent à plat (`import "chemin.kora"`).
+
 ## 5 bis. Enums, `match`, `Option` et `Result`
 
 ```kora

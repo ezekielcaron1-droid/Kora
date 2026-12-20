@@ -125,6 +125,7 @@ pub enum Pattern {
 #[derive(Debug, Clone)]
 pub struct StructDef {
     pub name: String,
+    pub is_pub: bool,
     pub fields: Vec<FieldDef>,
     pub span: Span,
 }
@@ -149,6 +150,7 @@ pub struct Param {
 #[derive(Debug, Clone)]
 pub struct FnDef {
     pub name: String,
+    pub is_pub: bool,
     pub type_params: Vec<String>,
     pub params: Vec<Param>,
     pub ret_ty: Type,

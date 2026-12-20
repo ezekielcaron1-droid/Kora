@@ -563,6 +563,24 @@ pub fn check(program: &Program) -> CheckReport {
         }
     }
 
+    // Visibilité des modules : éléments `mod.item` sans `pub` -> module propriétaire.
+    let mut private_fns: HashMap<String, String> = HashMap::new();
+    for f in &program.functions {
+        if !f.is_pub && f.name.contains('.') {
+            if let Some((m, _)) = f.name.rsplit_once('.') {
+                private_fns.insert(f.name.clone(), m.to_string());
+            }
+        }
+    }
+    let mut private_structs: HashMap<String, String> = HashMap::new();
+    for st in &program.structs {
+        if !st.is_pub && st.name.contains('.') {
+            if let Some((m, _)) = st.name.rsplit_once('.') {
+                private_structs.insert(st.name.clone(), m.to_string());
+            }
+        }
+    }
+
     if !fns.contains_key("main") {
         diagnostics.push(Diagnostic {
             code: "W0001",
@@ -584,6 +602,9 @@ pub fn check(program: &Program) -> CheckReport {
         let declared: HashSet<Effect> = f.effects.iter().copied().collect();
         let mut ctx = FnCtx {
             fn_name: &f.name,
+            module: f.name.rsplit_once('.').map(|(m, _)| m.to_string()).unwrap_or_default(),
+            private_fns: &private_fns,
+            private_structs: &private_structs,
             fn_line: f.span.line,
             declared: &declared,
             structs: &structs,
@@ -629,6 +650,9 @@ pub fn check(program: &Program) -> CheckReport {
 
 struct FnCtx<'a> {
     fn_name: &'a str,
+    module: String,
+    private_fns: &'a HashMap<String, String>,
+    private_structs: &'a HashMap<String, String>,
     fn_line: usize,
     declared: &'a HashSet<Effect>,
     structs: &'a HashMap<String, &'a StructDef>,
@@ -1304,6 +1328,22 @@ impl<'a> FnCtx<'a> {
                 }
                 match self.fns.get(name) {
                     Some(sig) => {
+                        if let Some(m) = self.private_fns.get(name) {
+                            if *m != self.module {
+                                self.diagnostics.push(Diagnostic {
+                                    code: "E0220",
+                                    severity: "error",
+                                    span: *span,
+                                    message: format!("`{}` est privée dans le module `{}`", name, m),
+                                    hint: Some(format!(
+                                        "Ajoutez `pub` devant sa déclaration ou appelez-la depuis le module `{}`.",
+                                        m
+                                    )),
+                                    patch_line: None,
+                                    patch_with: None,
+                                });
+                            }
+                        }
                         let variadic = name == "print" || name == "win";
                         let generic_params = self.generic_fns.get(name);
                         let mut subst: HashMap<String, Type> = HashMap::new();
@@ -1478,6 +1518,19 @@ impl<'a> FnCtx<'a> {
                 Type::Tuple(tys)
             }
             Expr::StructLit { struct_name, fields, span } => {
+                if let Some(m) = self.private_structs.get(struct_name) {
+                    if *m != self.module {
+                        self.diagnostics.push(Diagnostic {
+                            code: "E0220",
+                            severity: "error",
+                            span: *span,
+                            message: format!("Le type `{}` est privé dans le module `{}`", struct_name, m),
+                            hint: Some(format!("Ajoutez `pub` devant `type {}`.", struct_name)),
+                            patch_line: None,
+                            patch_with: None,
+                        });
+                    }
+                }
                 let sfields: Option<Vec<(String, Type)>> = self
                     .structs
                     .get(struct_name)

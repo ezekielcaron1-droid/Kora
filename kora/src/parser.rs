@@ -106,9 +106,13 @@ impl Parser {
                         }
                     }
                 }
-                TokenKind::Enum => enums.push(self.parse_enum()?),
-                TokenKind::Type => structs.push(self.parse_struct()?),
-                TokenKind::Fn => functions.push(self.parse_fn()?),
+                TokenKind::Enum
+                | TokenKind::Type
+                | TokenKind::Fn
+                | TokenKind::Pub
+                | TokenKind::Mod => {
+                    self.parse_module_item("", &mut enums, &mut structs, &mut functions)?;
+                }
                 other => {
                     return Err(ParseError {
                         message: format!(
@@ -123,6 +127,89 @@ impl Parser {
         }
 
         Ok(Program { imports, enums, structs, functions })
+    }
+
+    fn parse_module_item(
+        &mut self,
+        prefix: &str,
+        enums: &mut Vec<EnumDef>,
+        structs: &mut Vec<StructDef>,
+        functions: &mut Vec<FnDef>,
+    ) -> Result<(), ParseError> {
+        let is_pub = if matches!(self.peek_kind(), TokenKind::Pub) {
+            self.advance();
+            true
+        } else {
+            false
+        };
+        match self.peek_kind() {
+            TokenKind::Fn => {
+                let mut f = self.parse_fn()?;
+                f.is_pub = is_pub;
+                if !prefix.is_empty() {
+                    f.name = format!("{}.{}", prefix, f.name);
+                }
+                functions.push(f);
+            }
+            TokenKind::Type => {
+                let mut st = self.parse_struct()?;
+                st.is_pub = is_pub;
+                if !prefix.is_empty() {
+                    st.name = format!("{}.{}", prefix, st.name);
+                }
+                structs.push(st);
+            }
+            TokenKind::Enum => {
+                if prefix.is_empty() {
+                    enums.push(self.parse_enum()?);
+                } else {
+                    return Err(ParseError {
+                        message: "`enum` dans un `mod` : non supporté (déclarez l'enum au niveau supérieur)".to_string(),
+                        span: self.peek().span,
+                    });
+                }
+            }
+            TokenKind::Mod => {
+                self.parse_mod(prefix, structs, functions)?;
+            }
+            other => {
+                return Err(ParseError {
+                    message: format!(
+                        "Déclaration invalide: {:?} (attendu `fn`, `type`, `enum` ou `mod`)",
+                        other
+                    ),
+                    span: self.peek().span,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_mod(
+        &mut self,
+        prefix: &str,
+        structs: &mut Vec<StructDef>,
+        functions: &mut Vec<FnDef>,
+    ) -> Result<(), ParseError> {
+        self.expect(&TokenKind::Mod, "`mod`")?;
+        let (name, _) = self.expect_ident("nom de module")?;
+        self.skip_newlines();
+        self.expect(&TokenKind::Indent, "bloc indenté pour `mod`")?;
+        let new_prefix = if prefix.is_empty() {
+            name
+        } else {
+            format!("{}.{}", prefix, name)
+        };
+        let mut local_enums: Vec<EnumDef> = Vec::new();
+        self.skip_newlines();
+        while !matches!(self.peek_kind(), TokenKind::Dedent | TokenKind::Eof) {
+            self.parse_module_item(&new_prefix, &mut local_enums, structs, functions)?;
+            self.skip_newlines();
+        }
+        if matches!(self.peek_kind(), TokenKind::Dedent) {
+            self.advance();
+        }
+        Ok(())
     }
 
     fn parse_enum(&mut self) -> Result<EnumDef, ParseError> {
@@ -181,6 +268,7 @@ impl Parser {
 
         Ok(StructDef {
             name,
+            is_pub: false,
             fields,
             span: kw.span,
         })
@@ -225,6 +313,11 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.advance();
+                if matches!(self.peek_kind(), TokenKind::Dot) {
+                    self.advance();
+                    let (second, _) = self.expect_ident("nom de type")?;
+                    return Ok(Type::Named(format!("{}.{}", name, second)));
+                }
                 Ok(match name.as_str() {
                     "i64" | "int" => Type::I64,
                     "f32" => Type::F32,
@@ -341,6 +434,7 @@ impl Parser {
 
         Ok(FnDef {
             name,
+            is_pub: false,
             type_params,
             params,
             ret_ty,
@@ -924,9 +1018,63 @@ impl Parser {
                     } else {
                         expr = Expr::Field {
                             obj: Box::new(expr),
-                            field,
+                            field: field.clone(),
                             span,
                         };
+                        let mut replaced: Option<Expr> = None;
+                        if let Expr::Field { obj, field, .. } = &expr {
+                            if let Some(base) = module_path_of(obj.as_ref()) {
+                                if matches!(self.peek_kind(), TokenKind::LParen) {
+                                    // appel qualifié `module.fonction(args)`
+                                    self.advance();
+                                    let mut args = Vec::new();
+                                    while !matches!(
+                                        self.peek_kind(),
+                                        TokenKind::RParen | TokenKind::Eof
+                                    ) {
+                                        args.push(self.parse_expr()?);
+                                        if matches!(self.peek_kind(), TokenKind::Comma) {
+                                            self.advance();
+                                        } else {
+                                            break;
+                                        }
+                                    }
+                                    self.expect(&TokenKind::RParen, "`)`")?;
+                                    replaced = Some(Expr::Call {
+                                        name: format!("{}.{}", base, field),
+                                        args,
+                                        span,
+                                    });
+                                } else if matches!(self.peek_kind(), TokenKind::LBrace) {
+                                    // littéral de structure qualifié `module.Type { ... }`
+                                    self.advance();
+                                    let mut fields = Vec::new();
+                                    while !matches!(
+                                        self.peek_kind(),
+                                        TokenKind::RBrace | TokenKind::Eof
+                                    ) {
+                                        let (fname, fspan) = self.expect_ident("nom de champ")?;
+                                        self.expect(&TokenKind::Colon, "`:`")?;
+                                        let fval = self.parse_expr()?;
+                                        fields.push((fname, fval, fspan));
+                                        if matches!(self.peek_kind(), TokenKind::Comma) {
+                                            self.advance();
+                                        } else {
+                                            break;
+                                        }
+                                    }
+                                    self.expect(&TokenKind::RBrace, "`}`")?;
+                                    replaced = Some(Expr::StructLit {
+                                        struct_name: format!("{}.{}", base, field),
+                                        fields,
+                                        span,
+                                    });
+                                }
+                            }
+                        }
+                        if let Some(r) = replaced {
+                            expr = r;
+                        }
                     }
                 }
                 TokenKind::LBracket => {
@@ -1078,5 +1226,14 @@ impl Parser {
                 span: self.peek().span,
             }),
         }
+    }
+}
+
+/// Chemin qualifi? d'un acc?s `a.b.c` enracin? sur une variable (module `a.b`, ?l?ment `c`).
+fn module_path_of(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Var(n, _) => Some(n.clone()),
+        Expr::Field { obj, field, .. } => module_path_of(obj).map(|p| format!("{}.{}", p, field)),
+        _ => None,
     }
 }
