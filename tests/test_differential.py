@@ -87,6 +87,11 @@ NATIVE_UNSUPPORTED = [
         'fn divmod(a: i64, b: i64) -> (i64, i64)\n    return (a / b, a % b)\nfn main() !io\n    let t = (10, 20, "x")\n    print(t.0)\n    print(t.2)\n    let d = divmod(17, 5)\n    print(d.0)\n    print(d.1)\n    let mut p = (1, 2)\n    p.0 = 5\n    p.1 += 3\n    print(p.0 + p.1)\n    print(p)\n    let nested = ((1, 2), 3)\n    print(nested.0.1)\n',
         "10\nx\n3\n2\n10\n(5, 5)\n2",
     ),
+    (
+        "native_rejects_slice",
+        'fn main() !io\n    let mut v = vec[i64](5, 0)\n    for i in 0..5\n        v[i] = i * 2\n    let mut s = v[1..4]\n    print(s.len)\n    print(s[0])\n    print(s[2])\n    s[1] = 50\n    print(v[2])\n    let mut acc = 0\n    for x in s\n        acc += x\n    print(acc)\n',
+        "3\n2\n6\n50\n58",
+    ),
 ]
 
 # Arguments CLI par fichier du depot (en plus du chemin du programme)

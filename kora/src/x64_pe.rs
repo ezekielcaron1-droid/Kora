@@ -6089,6 +6089,11 @@ impl<'a> Codegen<'a> {
                     enum_name
                 ));
             }
+            Expr::Slice { .. } => {
+                return Err(
+                    "slice `v[a..b]` : non supporté par le backend natif (utilisez `kora run`)".to_string(),
+                );
+            }
             Expr::Tuple { .. } => {
                 return Err(
                     "tuple `(a, b)` : non supporté par le backend natif (utilisez `kora run`)".to_string(),

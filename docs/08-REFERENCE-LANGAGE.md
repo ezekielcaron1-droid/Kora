@@ -157,6 +157,48 @@ fn main() !io
   par le backend natif (utilisez kora run)`). Limites : pas de destructuration
   `let (a, b) = ...`, pas de comparaison `==` entre tuples.
 
+## 5 sexies. Slices (vues sur un `vec`)
+
+```kora
+fn sum(s: slice[i64]) -> i64
+    let mut acc = 0
+    for x in s
+        acc += x
+    return acc
+
+fn main() !io
+    let mut v = vec[i64](6, 0)
+    for i in 0..6
+        v[i] = i * 10
+    let mut s = v[1..4]        # vue sur v[1], v[2], v[3] (borne haute exclue)
+    print(s.len)               # 3
+    print(s[0])                # 10
+    s[1] = 99                  # écrit dans v[2] (vue partagée, pas de copie)
+    print(v[2])                # 99
+    print(sum(s))              # 10 + 99 + 30 = 139
+    let t = s[1..2]            # slice de slice
+    let mut f = vec[f64](5, 0.0)
+    let fs = f[2..5]           # slice[f64]
+```
+
+- `v[a..b]` crée une **vue** (début `a` inclus, fin `b` exclue) sur un `vec[i64]` ou
+  `vec[f64]` sans copier ni allouer ; `a..a` donne une slice vide.
+- Type : `slice[i64]` / `slice[f64]`, utilisable en annotation, paramètre et retour.
+- `.len` donne la longueur de la vue ; `s[i]` lit ou écrit l'élément sous-jacent
+  (l'écriture exige une variable ou un paramètre `mut`, comme pour les `vec`) ;
+  les mutations via la vue sont visibles dans le `vec` d'origine et réciproquement.
+- `for x in s` itère sur les éléments de la vue ; une slice se passe en paramètre
+  (`mut s: slice[i64]` pour écrire via la vue).
+- Affichage : `print(fs)` donne `slice[f64](len=3)`.
+- Bornes vérifiées à l'exécution : `Kora panic: index hors bornes` (rc 101) si
+  `a < 0`, `b < a`, `b > len` ou `i >= s.len`.
+- Erreurs : `E0219` slice sur un type qui n'est ni `vec[T]` ni `slice[T]`, `E0305` borne
+  non entière, `E0303` élément incompatible, `E0201` écriture via une slice non `mut`.
+- **Backend natif** : les slices ne sont pas compilées ; le backend refuse explicitement
+  (`for x in s : ... backend natif`, `slice v[a..b] : non supporté par le backend natif`)
+  au lieu de produire un binaire faux. Limites : pas de `slice` de `str`, pas de bornes
+  ouvertes (`v[1..]`).
+
 ## 5 bis. Enums, `match`, `Option` et `Result`
 
 ```kora

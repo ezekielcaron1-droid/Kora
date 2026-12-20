@@ -38,6 +38,16 @@ pub enum Value {
         fields: Vec<Value>,
     },
     Tuple(Rc<RefCell<Vec<Value>>>),
+    SliceInt {
+        vec: Rc<RefCell<Vec<i64>>>,
+        start: usize,
+        len: usize,
+    },
+    SliceFloat {
+        vec: Rc<RefCell<Vec<f64>>>,
+        start: usize,
+        len: usize,
+    },
     Struct {
         type_name: String,
         fields: std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>>,
@@ -101,6 +111,8 @@ impl Value {
                     format!("{}.{}({})", enum_name, variant, parts.join(", "))
                 }
             }
+            Value::SliceInt { len, .. } => format!("slice[i64](len={})", len),
+            Value::SliceFloat { len, .. } => format!("slice[f64](len={})", len),
             Value::Tuple(elems) => {
                 let b = elems.borrow();
                 let parts: Vec<String> = b.iter().map(Value::to_display).collect();
@@ -757,6 +769,24 @@ impl<'a> Vm<'a> {
                                 let cur = Value::Float(b[idx as usize]);
                                 b[idx as usize] = apply_assign_op(cur, *op, rhs)?.as_f64();
                             }
+                            Some(Value::SliceInt { vec, start, len }) => {
+                                let mut b = vec.borrow_mut();
+                                if idx < 0 || idx as usize >= len || start + idx as usize >= b.len() {
+                                    return Err(panic_err("index hors bornes"));
+                                }
+                                let pos = start + idx as usize;
+                                let cur = Value::Int(b[pos]);
+                                b[pos] = apply_assign_op(cur, *op, rhs)?.as_i64();
+                            }
+                            Some(Value::SliceFloat { vec, start, len }) => {
+                                let mut b = vec.borrow_mut();
+                                if idx < 0 || idx as usize >= len || start + idx as usize >= b.len() {
+                                    return Err(panic_err("index hors bornes"));
+                                }
+                                let pos = start + idx as usize;
+                                let cur = Value::Float(b[pos]);
+                                b[pos] = apply_assign_op(cur, *op, rhs)?.as_f64();
+                            }
                             _ => {}
                         }
                     }
@@ -878,6 +908,34 @@ impl<'a> Vm<'a> {
                             }
                         }
                     }
+                    Value::SliceInt { vec, start, len } => {
+                        for i in 0..len {
+                            let val = match vec.borrow().get(start + i) {
+                                Some(v) => *v,
+                                None => return Err(panic_err("index hors bornes")),
+                            };
+                            env.insert(var.clone(), Value::Int(val));
+                            match self.exec_block(body, env)? {
+                                Flow::None | Flow::Continue => {}
+                                Flow::Break => break,
+                                Flow::Return(rv) => return Ok(Flow::Return(rv)),
+                            }
+                        }
+                    }
+                    Value::SliceFloat { vec, start, len } => {
+                        for i in 0..len {
+                            let val = match vec.borrow().get(start + i) {
+                                Some(v) => *v,
+                                None => return Err(panic_err("index hors bornes")),
+                            };
+                            env.insert(var.clone(), Value::Float(val));
+                            match self.exec_block(body, env)? {
+                                Flow::None | Flow::Continue => {}
+                                Flow::Break => break,
+                                Flow::Return(rv) => return Ok(Flow::Return(rv)),
+                            }
+                        }
+                    }
                     _ => {}
                 }
                 Ok(Flow::None)
@@ -989,6 +1047,44 @@ impl<'a> Vm<'a> {
                     fields,
                 })
             }
+            Expr::Slice { obj, start, end, .. } => {
+                let o = self.eval_expr(obj, env)?;
+                let lo = self.eval_expr(start, env)?.as_i64();
+                let hi = self.eval_expr(end, env)?.as_i64();
+                if lo < 0 || hi < lo {
+                    return Err(panic_err("index hors bornes"));
+                }
+                let (lo_u, hi_u) = (lo as usize, hi as usize);
+                match o {
+                    Value::VecInt(vec) => {
+                        let n = vec.borrow().len();
+                        if hi_u > n {
+                            return Err(panic_err("index hors bornes"));
+                        }
+                        Ok(Value::SliceInt { vec, start: lo_u, len: hi_u - lo_u })
+                    }
+                    Value::VecFloat(vec) => {
+                        let n = vec.borrow().len();
+                        if hi_u > n {
+                            return Err(panic_err("index hors bornes"));
+                        }
+                        Ok(Value::SliceFloat { vec, start: lo_u, len: hi_u - lo_u })
+                    }
+                    Value::SliceInt { vec, start, len } => {
+                        if hi_u > len {
+                            return Err(panic_err("index hors bornes"));
+                        }
+                        Ok(Value::SliceInt { vec, start: start + lo_u, len: hi_u - lo_u })
+                    }
+                    Value::SliceFloat { vec, start, len } => {
+                        if hi_u > len {
+                            return Err(panic_err("index hors bornes"));
+                        }
+                        Ok(Value::SliceFloat { vec, start: start + lo_u, len: hi_u - lo_u })
+                    }
+                    _ => Ok(Value::Unit),
+                }
+            }
             Expr::Tuple { elems, .. } => {
                 let mut vals = Vec::with_capacity(elems.len());
                 for e in elems {
@@ -1037,6 +1133,8 @@ impl<'a> Vm<'a> {
                     Value::Table(t) if field == "len" => Ok(Value::Int(t.borrow().len as i64)),
                     Value::VecInt(v) if field == "len" => Ok(Value::Int(v.borrow().len() as i64)),
                     Value::VecFloat(v) if field == "len" => Ok(Value::Int(v.borrow().len() as i64)),
+                    Value::SliceInt { len, .. } if field == "len" => Ok(Value::Int(len as i64)),
+                    Value::SliceFloat { len, .. } if field == "len" => Ok(Value::Int(len as i64)),
                     Value::Str(s) if field == "len" => Ok(Value::Int(s.len() as i64)),
                     Value::RowRef { table, index } => {
                         let v = table
@@ -1067,6 +1165,20 @@ impl<'a> Vm<'a> {
                             return Err(panic_err("index hors bornes"));
                         }
                         Ok(Value::Float(b[i as usize]))
+                    }
+                    Value::SliceInt { vec, start, len } => {
+                        let b = vec.borrow();
+                        if i < 0 || i as usize >= len || start + i as usize >= b.len() {
+                            return Err(panic_err("index hors bornes"));
+                        }
+                        Ok(Value::Int(b[start + i as usize]))
+                    }
+                    Value::SliceFloat { vec, start, len } => {
+                        let b = vec.borrow();
+                        if i < 0 || i as usize >= len || start + i as usize >= b.len() {
+                            return Err(panic_err("index hors bornes"));
+                        }
+                        Ok(Value::Float(b[start + i as usize]))
                     }
                     _ => Ok(Value::Unit),
                 }

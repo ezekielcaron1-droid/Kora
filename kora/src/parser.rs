@@ -216,6 +216,13 @@ impl Parser {
                 self.expect(&TokenKind::RBracket, "`]`")?;
                 Ok(Type::Array(Box::new(inner)))
             }
+            TokenKind::Slice => {
+                self.advance();
+                self.expect(&TokenKind::LBracket, "`[`")?;
+                let inner = self.parse_type()?;
+                self.expect(&TokenKind::RBracket, "`]`")?;
+                Ok(Type::Slice(Box::new(inner)))
+            }
             TokenKind::Ident(name) => {
                 self.advance();
                 Ok(match name.as_str() {
@@ -924,13 +931,25 @@ impl Parser {
                 }
                 TokenKind::LBracket => {
                     let tok = self.advance();
-                    let idx = self.parse_expr()?;
-                    self.expect(&TokenKind::RBracket, "`]`")?;
-                    expr = Expr::Index {
-                        obj: Box::new(expr),
-                        index: Box::new(idx),
-                        span: tok.span,
-                    };
+                    let first = self.parse_expr()?;
+                    if matches!(self.peek_kind(), TokenKind::DotDot) {
+                        self.advance();
+                        let end = self.parse_expr()?;
+                        self.expect(&TokenKind::RBracket, "`]`")?;
+                        expr = Expr::Slice {
+                            obj: Box::new(expr),
+                            start: Box::new(first),
+                            end: Box::new(end),
+                            span: tok.span,
+                        };
+                    } else {
+                        self.expect(&TokenKind::RBracket, "`]`")?;
+                        expr = Expr::Index {
+                            obj: Box::new(expr),
+                            index: Box::new(first),
+                            span: tok.span,
+                        };
+                    }
                 }
                 _ => break,
             }

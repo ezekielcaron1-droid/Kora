@@ -90,6 +90,21 @@ dans ROADMAP.md.
 - `kora fmt` restitue `(a, b)`, `(a,)` et les types tuples.
 - Backend natif : refus explicite (`backend natif`) ; cas différentiel `native_rejects_tuple`.
 
+### Slices / vues (VM ; rejet natif explicite)
+- `v[a..b]` sur `vec[i64]` / `vec[f64]` : **vue** partagée sans copie
+  (`Value::SliceInt` / `Value::SliceFloat { vec, start, len }`), bornes `a` inclus / `b`
+  exclu, slice vide `a..a`, slice de slice.
+- Type `slice[i64]` / `slice[f64]` en annotation, paramètre (`mut s: slice[i64]`) et retour.
+- `.len`, `s[i]` en lecture et en écriture (écriture via une variable/paramètre `mut`,
+  visible dans le `vec` d'origine et réciproquement), `for x in s`, affichage
+  `slice[f64](len=3)`.
+- Bornes vérifiées à l'exécution : `Kora panic: index hors bornes` (rc 101).
+- Vérificateur : `E0219` slice sur un type non `vec`/`slice`, `E0305` borne non entière,
+  `E0303` élément incompatible, `E0201` écriture via slice non `mut` ; `E0219` ajouté à
+  `kora explain`.
+- `kora fmt` restitue `v[a..b]` et `slice[T]`.
+- Backend natif : refus explicite (`backend natif`) ; cas différentiel `native_rejects_slice`.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.

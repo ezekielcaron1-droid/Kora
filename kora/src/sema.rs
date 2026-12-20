@@ -936,6 +936,24 @@ impl<'a> FnCtx<'a> {
                                         });
                                     }
                                 }
+                                if let Type::Slice(inner) = arr_ty {
+                                    if !type_compatible(inner, &value_ty) {
+                                        self.diagnostics.push(Diagnostic {
+                                            code: "E0303",
+                                            severity: "error",
+                                            span: *span,
+                                            message: format!(
+                                                "Element de la slice `{}` incompatible : type attendu `{}`, valeur de type `{}`",
+                                                arr,
+                                                inner.to_kora(),
+                                                value_ty.to_kora()
+                                            ),
+                                            hint: Some("Convertissez la valeur explicitement.".to_string()),
+                                            patch_line: None,
+                                            patch_with: None,
+                                        });
+                                    }
+                                }
                             }
                         }
                     }
@@ -1547,7 +1565,7 @@ impl<'a> FnCtx<'a> {
             Expr::Field { obj, field, span } => {
                 let ot = self.check_expr(obj, env);
                 match ot {
-                    Type::Table(_) | Type::Array(_) if field == "len" => Type::I64,
+                    Type::Table(_) | Type::Array(_) | Type::Slice(_) if field == "len" => Type::I64,
                     Type::Tuple(elem_tys) => {
                         match field.parse::<usize>() {
                             Ok(idx) if idx < elem_tys.len() => return elem_tys[idx].clone(),
@@ -1589,6 +1607,45 @@ impl<'a> FnCtx<'a> {
                     _ => Type::Unknown,
                 }
             }
+            Expr::Slice { obj, start, end, span } => {
+                let ot = self.check_expr(obj, env);
+                for bound in [start, end] {
+                    let bt = self.check_expr(bound, env);
+                    if bt != Type::I64 && bt != Type::Unknown {
+                        self.diagnostics.push(Diagnostic {
+                            code: "E0305",
+                            severity: "error",
+                            span: bound.span(),
+                            message: format!(
+                                "Les bornes d'une slice doivent �tre de type `i64`, trouv� `{}`",
+                                bt.to_kora()
+                            ),
+                            hint: Some("Utilisez des indices entiers (`i64`).".to_string()),
+                            patch_line: None,
+                            patch_with: None,
+                        });
+                    }
+                }
+                match ot {
+                    Type::Array(inner) | Type::Slice(inner) => Type::Slice(inner),
+                    Type::Unknown => Type::Unknown,
+                    other => {
+                        self.diagnostics.push(Diagnostic {
+                            code: "E0219",
+                            severity: "error",
+                            span: *span,
+                            message: format!(
+                                "Slice `[..]` impossible sur une valeur de type `{}`",
+                                other.to_kora()
+                            ),
+                            hint: Some("Seuls les `vec[T]` et les slices `slice[T]` se d�coupent.".to_string()),
+                            patch_line: None,
+                            patch_with: None,
+                        });
+                        Type::Unknown
+                    }
+                }
+            }
             Expr::Index { obj, index, .. } => {
                 let ot = self.check_expr(obj, env);
                 let it = self.check_expr(index, env);
@@ -1607,7 +1664,7 @@ impl<'a> FnCtx<'a> {
                     });
                 }
                 match ot {
-                    Type::Array(inner) => *inner,
+                    Type::Array(inner) | Type::Slice(inner) => *inner,
                     _ => Type::Unknown,
                 }
             }
@@ -1727,6 +1784,7 @@ fn expr_has_io(expr: &Expr) -> bool {
         Expr::EnumCtor { args, .. } => args.iter().any(expr_has_io),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, v, _)| expr_has_io(v)),
         Expr::Tuple { elems, .. } => elems.iter().any(expr_has_io),
+        Expr::Slice { obj, start, end, .. } => expr_has_io(obj) || expr_has_io(start) || expr_has_io(end),
         Expr::Field { obj, .. } => expr_has_io(obj),
         Expr::Index { obj, index, .. } => expr_has_io(obj) || expr_has_io(index),
         Expr::TableNew { count, .. } => expr_has_io(count),
