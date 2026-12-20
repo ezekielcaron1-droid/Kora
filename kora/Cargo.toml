@@ -1,8 +1,8 @@
 [package]
 name = "kora"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Kora programming language compiler, VM, and native x86-64 PE32+ backend"
+description = "Kora programming language compiler, VM, and native x86-64 PE32+ / ELF64 backends"
 
 [profile.release]
 opt-level = 3

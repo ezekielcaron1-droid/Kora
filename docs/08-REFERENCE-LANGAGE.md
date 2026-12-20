@@ -1,4 +1,4 @@
-# Kora — Référence du langage (V0.1, état implémenté)
+# Kora — Référence du langage (V0.2, état implémenté)
 
 > Ce document décrit ce que le compilateur **accepte et exécute réellement** aujourd'hui
 > (backend natif x86-64 et VM). Les propositions de `docs/03-DESIGN-SYNTAXE-ET-IA.md`
@@ -345,7 +345,7 @@ kora build <fichier.kora> [--target windows|linux] [-o sortie]
   (code 101), le rejet de `win(...)` et l'en-tête ELF. Sur hôte non Linux, ce script
   s'arrête avec `SKIP` (code 0).
 
-## 14. Limites actuelles (V0.1)
+## 14. Limites actuelles (V0.2)
 
 - Pas de ramasse-miettes ni de libération des chaînes allouées dynamiquement ; les
   `vec`/`table` locaux sont libérés en fin de fonction (RAII), pas les chaînes.

@@ -1,6 +1,6 @@
 # Contribuer à Kora
 
-Merci de l'intérêt porté à Kora ! Le projet est jeune (V0.1) et les contributions sont
+Merci de l'intérêt porté à Kora ! Le projet est jeune (V0.2) et les contributions sont
 bienvenues : corrections, nouveaux builtins, nouvelles fonctions Win32, benchmarks,
 documentation, exemples.
 

@@ -4,7 +4,7 @@ Synthèse des retours externes (quatre relectures du dépôt en décembre 2026) 
 réel du code, vérifié par la suite de tests. La référence du langage à jour reste
 [`docs/08-REFERENCE-LANGAGE.md`](docs/08-REFERENCE-LANGAGE.md).
 
-## Déjà fait (v0.1.0 → prochaine version)
+## Déjà fait (v0.1.0 → v0.2.0)
 
 - **Parité VM / natif sur les erreurs d'exécution** : index hors bornes (lecture et
   écriture), division et modulo par zéro, allocation invalide → même message

@@ -1,7 +1,7 @@
 # Sécurité de Kora
 
 Ce document décrit **ce que Kora garantit** (et ce qu'il ne garantit pas) pour un programme
-`.kora` compilé en natif (`kora build`) ou exécuté par la VM (`kora run`), version **0.1.x**,
+`.kora` compilé en natif (`kora build`) ou exécuté par la VM (`kora run`), version **0.2.x**,
 Windows x86-64.
 
 ## Signaler une vulnérabilité

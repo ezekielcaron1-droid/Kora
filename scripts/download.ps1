@@ -12,7 +12,7 @@
 # (Le binaire n'est plus versionne dans Git : il est publie avec chaque release.)
 
 $ErrorActionPreference = "Stop"
-$version = "0.1.0"
+$version = "0.2.0"
 $name = "Kora-v$version-win64"
 $base = "https://github.com/ezekielcaron1-droid/Kora/releases/latest/download"
 $zip = Join-Path $PWD "$name.zip"

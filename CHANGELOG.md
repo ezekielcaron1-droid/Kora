@@ -2,7 +2,15 @@
 
 Toutes les évolutions notables de Kora. Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
-## [Non publié] — 0.1.x
+## [Non publié]
+
+_(Rien pour l'instant.)_
+
+## [0.2.0] — 2026-12-20
+
+Version de consolidation : nombreux correctifs de sécurité et de parité VM / natif, vérificateur
+de types réellement appliqué, backend natif honnête (rejets explicites), et nouvelle cible
+**Linux ELF64 zéro libc** (`kora build --target linux`).
 
 ### Sécurité et parité VM / natif
 - **`i64::MIN / -1`** : le natif n'émet plus `idiv` sur ce cas (exception `0xC0000095`) ; il
@@ -90,7 +98,9 @@ Toutes les évolutions notables de Kora. Format inspiré de [Keep a Changelog](h
   `scripts/build.ps1`, publié dans les releases GitHub (`releases/latest/download/kora.exe`,
   archive `.zip` + `.sha256`) et téléchargé par `scripts/download.ps1` (archive de release
   avec vérification SHA256).
-- Release GitHub : notes rédigées (`.github/release-notes/v0.1.0.md`), nom « Kora v0.1.0 ».
+- Release GitHub : notes rédigées (`.github/release-notes/v0.1.0.md` et `.github/release-notes/v0.2.0.md`), noms « Kora v0.1.0 » et « Kora v0.2.0 ».
+- Version portée à **0.2.0** (`kora/Cargo.toml`, archive `Kora-v0.2.0-win64.zip`, artefacts CI
+  `Kora-win64` / `Kora-linux-x64`).
 
 ## [0.1.0] — 2026-12-20
 
