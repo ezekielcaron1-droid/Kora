@@ -145,6 +145,20 @@ dans ROADMAP.md.
   ré-exécutable.
 - Backend natif : refus explicite (`backend natif`) ; cas différentiel `native_rejects_defer`.
 
+### Constantes `const`
+- `const NOM = expr` / `const NOM: Type = expr` au premier niveau : évaluées une fois, dans
+  l'ordre de déclaration, avant `main`, visibles dans toutes les fonctions (peuvent en
+  utiliser d'autres déclarées avant et appeler une fonction pure) ; masquage par un paramètre
+  ou une variable locale ; doublon `E0101` ; appel `!io` interdit `E0312` ; type annoté
+  vérifié `E0303`.
+- `const` local dans une fonction : liaison immuable (`E0201` en cas de réassignation).
+- `kora fmt` : constantes en tête de programme, `const` locales conservées ; correction du
+  formatage des flottants à partie entière (`area(2.0)` n'est plus réécrit `area(2)`).
+- Backend natif : constantes de premier niveau entières (littéral ou expression pliable sur
+  32 bits) remplacées par leur valeur, y compris dans les fonctions inlinées ; toute autre
+  constante refusée explicitement (`backend natif`). Cas différentiels `const_int` et
+  `native_rejects_const_float`.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.

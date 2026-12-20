@@ -110,6 +110,12 @@ fn load_imports(
             format!("{}:{}:{}: {}", full.display(), e.span.line, e.span.col, e.message)
         })?;
         load_imports(&mut sub, &full.to_string_lossy(), visited)?;
+        for c in sub.consts {
+            if program.consts.iter().any(|x| x.name == c.name) {
+                return Err(format!("Import `{}`: constante `{}` deja declaree", imp, c.name));
+            }
+            program.consts.push(c);
+        }
         for st in sub.structs {
             if program.structs.iter().any(|x| x.name == st.name) {
                 return Err(format!("Import `{}`: type `{}` deja declare", imp, st.name));

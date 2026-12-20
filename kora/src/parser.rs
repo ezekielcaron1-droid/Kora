@@ -84,6 +84,7 @@ impl Parser {
 
     pub fn parse_program(&mut self) -> Result<Program, ParseError> {
         let mut imports: Vec<(String, Span)> = Vec::new();
+        let mut consts = Vec::new();
         let mut enums = Vec::new();
         let mut structs = Vec::new();
         let mut functions = Vec::new();
@@ -106,6 +107,25 @@ impl Parser {
                         }
                     }
                 }
+                TokenKind::Const => {
+                    let kw = self.advance();
+                    let (name, _) = self.expect_ident("nom de constante")?;
+                    let ty = if matches!(self.peek_kind(), TokenKind::Colon) {
+                        self.advance();
+                        Some(self.parse_type()?)
+                    } else {
+                        None
+                    };
+                    self.expect(&TokenKind::Eq, "`=`")?;
+                    let value = self.parse_expr()?;
+                    self.skip_newlines();
+                    consts.push(ConstDef {
+                        name,
+                        ty,
+                        value,
+                        span: kw.span,
+                    });
+                }
                 TokenKind::Enum
                 | TokenKind::Type
                 | TokenKind::Fn
@@ -126,7 +146,7 @@ impl Parser {
             self.skip_newlines();
         }
 
-        Ok(Program { imports, enums, structs, functions })
+        Ok(Program { imports, consts, enums, structs, functions })
     }
 
     fn parse_module_item(
@@ -531,7 +551,29 @@ impl Parser {
                 let value = self.parse_expr()?;
                 self.skip_newlines();
                 Ok(Stmt::Let {
+                    is_const: false,
                     is_mut,
+                    name,
+                    ty,
+                    value,
+                    span: kw.span,
+                })
+            }
+            TokenKind::Const => {
+                let kw = self.advance();
+                let (name, _) = self.expect_ident("nom de constante")?;
+                let ty = if matches!(self.peek_kind(), TokenKind::Colon) {
+                    self.advance();
+                    Some(self.parse_type()?)
+                } else {
+                    None
+                };
+                self.expect(&TokenKind::Eq, "`=`")?;
+                let value = self.parse_expr()?;
+                self.skip_newlines();
+                Ok(Stmt::Let {
+                    is_const: true,
+                    is_mut: false,
                     name,
                     ty,
                     value,

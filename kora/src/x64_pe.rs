@@ -336,6 +336,8 @@ struct Codegen<'a> {
     checked_expr_indices: std::collections::HashSet<(String, String)>,
     // Immutable integer constants: top-level `let name = Int(k)` never reassigned or shadowed
     const_ints: HashMap<String, i64>,
+    // Constantes de premier niveau (entiers evalues a la compilation) utilisables dans toutes les fonctions.
+    global_consts: HashMap<String, i64>,
     // True as soon as a Win32 import outside kernel32 (user32/gdi32/comdlg32) is used.
     // Selects the WINDOWS GUI subsystem in the PE header instead of CUI (console).
     uses_gui: bool,
@@ -434,6 +436,7 @@ impl<'a> Codegen<'a> {
             checked_indices: std::collections::HashSet::new(),
             checked_expr_indices: std::collections::HashSet::new(),
             const_ints: HashMap::new(),
+            global_consts: HashMap::new(),
             uses_gui: false,
             used_imports: vec![false; TOTAL_IMPORTS],
             linux,
@@ -3635,6 +3638,18 @@ impl<'a> Codegen<'a> {
                 }
             }
         }
+        // Constantes de premier niveau : visibles dans la fonction sauf si un parametre ou une
+        // variable locale porte le meme nom.
+        if !self.global_consts.is_empty() {
+            let mut refs_tmp: HashMap<String, usize> = HashMap::new();
+            let mut decls_tmp: HashMap<String, usize> = HashMap::new();
+            collect_var_stats_depth(&f.body, &mut refs_tmp, &mut decls_tmp, 1);
+            for (name, k) in &self.global_consts {
+                if !f.params.iter().any(|p| &p.name == name) && !decls_tmp.contains_key(name) {
+                    self.const_ints.insert(name.clone(), *k);
+                }
+            }
+        }
         // Exclude constants from GPR pinning when they fit imm32 (reading a register is not
         // cheaper than a 7-byte mov imm32, and registers are scarce).
         let const_fits_imm: std::collections::HashSet<String> = self
@@ -4989,6 +5004,20 @@ impl<'a> Codegen<'a> {
                 Ok(())
             }
             Expr::Var(name, _) => {
+                // Constante de premier niveau uniquement (une variable locale du meme nom,
+                // eventuellement flottante, reste lue depuis son emplacement).
+                if !self.locals.contains_key(name) {
+                    if let Some(&k) = self.const_ints.get(name) {
+                        if k == 0 {
+                            self.emit(&[0x48, 0x31, 0xC0]); // xor rax, rax
+                            return Ok(());
+                        } else if k >= i32::MIN as i64 && k <= i32::MAX as i64 {
+                            self.emit(&[0x48, 0xC7, 0xC0]); // mov rax, imm32 (sign-extended)
+                            self.emit_i32(k as i32);
+                            return Ok(());
+                        }
+                    }
+                }
                 let (slot, _) = self
                     .locals
                     .get(name)
@@ -6306,6 +6335,19 @@ impl<'a> Codegen<'a> {
                 Ok(())
             }
             Expr::Var(name, _) => {
+                if !self.locals.contains_key(name) {
+                    if let Some(&k) = self.const_ints.get(name) {
+                        // Constante entiere utilisee dans un contexte f64 : conversion a la compilation.
+                        if k == 0 {
+                            self.emit_sse2_rr(0x66, 0x57, dst, dst); // xorpd xmm_dst, xmm_dst
+                        } else {
+                            self.emit(&[0x48, 0xB9]); // movabs rcx, (k as f64).to_bits()
+                            self.emit_i64((k as f64).to_bits() as i64);
+                            self.emit_movq_xmm_gpr(dst, 1);
+                        }
+                        return Ok(());
+                    }
+                }
                 let (slot, ty) = self
                     .locals
                     .get(name)
@@ -6716,6 +6758,20 @@ impl<'a> Codegen<'a> {
         let saved_locals = std::mem::replace(&mut self.locals, new_locals);
         let saved_var_regs = std::mem::replace(&mut self.var_regs, new_var_regs);
         let saved_var_xmm = std::mem::replace(&mut self.var_xmm, new_var_xmm);
+        // Les constantes connues du code appelant ne doivent pas masquer les parametres ou
+        // variables locales de la fonction inlinee (homonymie).
+        let saved_const_ints = self.const_ints.clone();
+        {
+            let mut refs_tmp: HashMap<String, usize> = HashMap::new();
+            let mut decls_tmp: HashMap<String, usize> = HashMap::new();
+            collect_var_stats_depth(&f.body, &mut refs_tmp, &mut decls_tmp, 1);
+            for p in &f.params {
+                self.const_ints.remove(&p.name);
+            }
+            for dname in decls_tmp.keys() {
+                self.const_ints.remove(dname);
+            }
+        }
         self.inline_depth += 1;
         for s in &f.body[..last_idx] {
             self.compile_stmt(s)?;
@@ -6725,6 +6781,7 @@ impl<'a> Codegen<'a> {
         self.locals = saved_locals;
         self.var_regs = saved_var_regs;
         self.var_xmm = saved_var_xmm;
+        self.const_ints = saved_const_ints;
         Ok(true)
     }
 
@@ -6794,6 +6851,20 @@ impl<'a> Codegen<'a> {
         let saved_locals = std::mem::replace(&mut self.locals, new_locals);
         let saved_var_regs = std::mem::replace(&mut self.var_regs, new_var_regs);
         let saved_var_xmm = std::mem::replace(&mut self.var_xmm, new_var_xmm);
+        // Les constantes connues du code appelant ne doivent pas masquer les parametres ou
+        // variables locales de la fonction inlinee (homonymie).
+        let saved_const_ints = self.const_ints.clone();
+        {
+            let mut refs_tmp: HashMap<String, usize> = HashMap::new();
+            let mut decls_tmp: HashMap<String, usize> = HashMap::new();
+            collect_var_stats_depth(&f.body, &mut refs_tmp, &mut decls_tmp, 1);
+            for p in &f.params {
+                self.const_ints.remove(&p.name);
+            }
+            for dname in decls_tmp.keys() {
+                self.const_ints.remove(dname);
+            }
+        }
         let saved_epilogue = std::mem::take(&mut self.epilogue_patches);
         self.inline_depth += 1;
         let last_idx = f.body.len().saturating_sub(1);
@@ -6820,6 +6891,7 @@ impl<'a> Codegen<'a> {
         self.locals = saved_locals;
         self.var_regs = saved_var_regs;
         self.var_xmm = saved_var_xmm;
+        self.const_ints = saved_const_ints;
         Ok(true)
     }
 
@@ -7665,6 +7737,56 @@ pub fn compile_to_elf(program: &Program) -> Result<Vec<u8>, String> {
     compile_native(program, true)
 }
 
+/// Evaluation a la compilation d'une expression entiere constante (`const` de premier niveau).
+fn eval_const_int(e: &Expr, known: &HashMap<String, i64>) -> Option<i64> {
+    match e {
+        Expr::Int(k, _) => Some(*k),
+        Expr::Var(n, _) => known.get(n).copied(),
+        Expr::Unary { op: UnOp::Neg, rhs, .. } => {
+            eval_const_int(rhs, known).map(|v| v.wrapping_neg())
+        }
+        Expr::Unary { op: UnOp::Not, .. } => None,
+        Expr::Binary { op, lhs, rhs, .. } => {
+            let a = eval_const_int(lhs, known)?;
+            let b = eval_const_int(rhs, known)?;
+            match op {
+                BinOp::Add => Some(a.wrapping_add(b)),
+                BinOp::Sub => Some(a.wrapping_sub(b)),
+                BinOp::Mul => Some(a.wrapping_mul(b)),
+                BinOp::Div => {
+                    if b == 0 {
+                        Some(a.wrapping_div(b))
+                    } else {
+                        a.checked_div(b)
+                    }
+                }
+                BinOp::Mod => {
+                    if b == 0 {
+                        Some(a.wrapping_rem(b))
+                    } else {
+                        a.checked_rem(b)
+                    }
+                }
+                BinOp::BitAnd => Some(a & b),
+                BinOp::BitOr => Some(a | b),
+                BinOp::BitXor => Some(a ^ b),
+                BinOp::Shl => Some(a.wrapping_shl((b & 63) as u32)),
+                BinOp::Shr => Some(a.wrapping_shr((b & 63) as u32)),
+                _ => None,
+            }
+        }
+        Expr::Cast { expr, ty, .. } => {
+            let a = eval_const_int(expr, known)?;
+            match ty {
+                Type::I64 => Some(a),
+                Type::F32 | Type::F64 => None,
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 fn compile_native(program: &Program, linux: bool) -> Result<Vec<u8>, String> {
     if let Some(f) = program.functions.iter().find(|f| !f.type_params.is_empty()) {
         return Err(format!(
@@ -7673,7 +7795,32 @@ fn compile_native(program: &Program, linux: bool) -> Result<Vec<u8>, String> {
             f.type_params.join(", ")
         ));
     }
+    // Constantes de premier niveau : seules les constantes entieres (evaluees a la compilation,
+    // sur 32 bits signes) sont supportees par le backend natif.
+    let mut global_consts: HashMap<String, i64> = HashMap::new();
+    let mut known_consts: HashMap<String, i64> = HashMap::new();
+    for c in &program.consts {
+        let int_ty = c
+            .ty
+            .as_ref()
+            .map(|t| !t.is_float() && !matches!(t, Type::Bool | Type::Str | Type::Unit))
+            .unwrap_or(true);
+        let folded = if int_ty { eval_const_int(&c.value, &known_consts) } else { None };
+        match folded {
+            Some(k) if k >= i32::MIN as i64 && k <= i32::MAX as i64 => {
+                known_consts.insert(c.name.clone(), k);
+                global_consts.insert(c.name.clone(), k);
+            }
+            _ => {
+                return Err(format!(
+                    "`const {}` : seule une constante entiere (sur 32 bits) est supportee par le backend natif (utilisez `kora run`)",
+                    c.name
+                ));
+            }
+        }
+    }
     let mut cg = Codegen::new(program, linux);
+    cg.global_consts = global_consts;
     cg.emit_entry_stub();
     cg.emit_flush_stdout_helper();
     cg.emit_print_str_helper();

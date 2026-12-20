@@ -383,6 +383,9 @@ pub struct Vm<'a> {
     depth: usize,
     /// Arguments de ligne de commande, index 0 = nom du programme (comme `arg_count`/`arg_str` natifs).
     cli_args: Vec<String>,
+    consts: Vec<&'a ConstDef>,
+    /// Constantes de premier niveau, evaluees avant `main` et copiees dans chaque fonction.
+    globals: HashMap<String, Value>,
 }
 
 impl<'a> Vm<'a> {
@@ -416,10 +419,25 @@ impl<'a> Vm<'a> {
             start_time: Instant::now(),
             depth: 0,
             cli_args,
+            consts: program.consts.iter().collect(),
+            globals: HashMap::new(),
         }
     }
 
     pub fn run(&mut self) -> Result<Value, String> {
+        // Constantes de premier niveau : evaluees une fois, dans l'ordre de declaration, avant
+        // l'appel a `main` ; elles sont ensuite visibles dans toutes les fonctions.
+        let consts: Vec<&ConstDef> = self.consts.clone();
+        let mut genv: HashMap<String, Value> = HashMap::new();
+        for c in consts {
+            let v = self.eval_expr(&c.value, &genv)?;
+            let v = match &c.ty {
+                Some(t) => coerce_to(t, v),
+                None => v,
+            };
+            genv.insert(c.name.clone(), v);
+        }
+        self.globals = genv;
         self.call_fn("main", vec![])
     }
 
@@ -654,7 +672,8 @@ impl<'a> Vm<'a> {
     }
 
     fn run_user_fn(&mut self, func: &'a FnDef, args: Vec<Value>) -> Result<Value, String> {
-        let mut env = HashMap::new();
+        // Les constantes de premier niveau sont visibles dans toutes les fonctions.
+        let mut env: HashMap<String, Value> = self.globals.clone();
         for (p, v) in func.params.iter().zip(args.into_iter()) {
             env.insert(p.name.clone(), coerce_to(&p.ty, v));
         }

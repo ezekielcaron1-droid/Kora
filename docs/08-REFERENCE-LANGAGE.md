@@ -344,6 +344,61 @@ fn main() !io
   kora run)`). Limites : pas de `defer` dans une closure (corps expression uniquement), pas
   d'arguments ni de récupération d'erreur (« recover »).
 
+## 5 decies. Constantes `const`
+
+```kora
+const N = 5                       # constante de premier niveau (visible partout)
+const DOUBLE = N * 2              # peut utiliser les constantes precedentes
+const PI: f64 = 3.5               # annotation de type optionnelle (verifiee : E0303)
+const GREET = "bonjour"
+
+fn sq(x: i64) -> i64
+    return x * x
+
+const SIXTEEN = sq(4)             # appel de fonction pure autorise (evalue avant `main`)
+
+fn area(r: f64) -> f64
+    return PI * r * r
+
+fn f(N: i64) -> i64               # un parametre (ou un `let`) de meme nom masque la constante
+    return N * 100
+
+fn localdef() -> i64
+    const LOCAL = 10              # `const` local : comme `let` sans `mut`
+    return LOCAL + N
+
+fn main() !io
+    print(N)                      # 5
+    print(DOUBLE)                 # 10
+    print(GREET)                  # bonjour
+    print(SIXTEEN)                # 16
+    print(area(2.0))              # 14.000000
+    print(f(2))                   # 200 : le parametre N vaut 2
+    print(localdef())             # 15
+```
+
+- `const nom = expression` ou `const nom: Type = expression` au **premier niveau** (entre les
+  declarations de fonctions/types) : la constante est evaluee **une fois**, dans l'ordre de
+  declaration, avant l'appel a `main`, puis elle est visible dans toutes les fonctions. Une
+  constante peut en utiliser une autre declaree avant elle et appeler une fonction pure.
+- Une constante de premier niveau doit etre **pure** : un appel `!io` (ex. `print`) est refuse
+  (`E0312`). Un parametre ou une variable locale (`let`/`const`) de meme nom masque la
+  constante dans la fonction ; deux constantes de meme nom (ou une constante et une fonction)
+  sont refusees (`E0101`).
+- `const` **local** (dans une fonction) : identique a `let` sans `mut` (liaison immuable) ;
+  toute tentative de reassignation est refusee (`E0201`).
+- `kora fmt` recrit `const nom [: Type] = ...` en tete de programme et les `const` locales ;
+  la sortie reste executable (`2.0` reste `2.0`).
+- **Backend natif** : les constantes de premier niveau **entieres** (litteraux ou expressions
+  entieres pliables a la compilation : `+ - * / %`, `& | ^`, `<< >>`, negation unaire, `as
+  i64`, references a des constantes precedentes) sur 32 bits signes sont supportees et
+  remplacees par leur valeur (cas differentiel `const_int`). Toute autre constante de premier
+  niveau (flottante, chaine, booleenne, appel de fonction, hors 32 bits) est refusee
+  explicitement (`backend natif`, cas `native_rejects_const_float`). Les `const` locales sont
+  supportees en natif comme des `let`.
+- Limite : pas de `const` dans un bloc `mod` ni d'export de constante entre fichiers via
+  `import` (les constantes importees sont connues, mais un doublon de nom est refuse).
+
 ## 5 bis. Enums, `match`, `Option` et `Result`
 
 ```kora

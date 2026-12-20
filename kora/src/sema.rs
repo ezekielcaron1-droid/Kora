@@ -593,11 +593,102 @@ pub fn check(program: &Program) -> CheckReport {
         });
     }
 
+    // Constantes de premier niveau : verifiees dans l'ordre de declaration (chacune voit les
+    // precedentes), pures obligatoirement, puis visibles dans toutes les fonctions.
+    let mut globals: Vec<(String, Type)> = Vec::new();
+    for c in &program.consts {
+        if globals.iter().any(|(n, _)| n == &c.name)
+            || program.functions.iter().any(|f| f.name == c.name)
+        {
+            diagnostics.push(Diagnostic {
+                code: "E0101",
+                severity: "error",
+                span: c.span,
+                message: format!("Constante `{}` deja definie", c.name),
+                hint: Some("Renommez ou supprimez la definition dupliquee.".to_string()),
+                patch_line: None,
+                patch_with: None,
+            });
+            continue;
+        }
+        let mut cenv: HashMap<String, (Type, bool)> = globals
+            .iter()
+            .map(|(n, t)| (n.clone(), (t.clone(), false)))
+            .collect();
+        if expr_has_io(&c.value) {
+            diagnostics.push(Diagnostic {
+                code: "E0312",
+                severity: "error",
+                span: c.value.span(),
+                message: format!(
+                    "`const {}` : un appel avec effet `!io` est interdit dans une constante",
+                    c.name
+                ),
+                hint: Some(
+                    "Retirez l'appel `!io` ou remplacez la constante par une fonction."
+                        .to_string(),
+                ),
+                patch_line: None,
+                patch_with: None,
+            });
+        }
+        let declared: HashSet<Effect> = HashSet::from([Effect::Io, Effect::Ffi]);
+        let mut ctx = FnCtx {
+            fn_name: &c.name,
+            module: String::new(),
+            private_fns: &private_fns,
+            private_structs: &private_structs,
+            fn_line: c.span.line,
+            declared: &declared,
+            structs: &structs,
+            enums: &enums,
+            fns: &fns,
+            generic_fns: &generic_fns,
+            ret_ty: &Type::Unknown,
+            diagnostics: &mut diagnostics,
+            stats: &mut stats,
+            loop_depth: 0,
+            in_region: false,
+            reported_effects: HashSet::new(),
+        };
+        let inferred = ctx.check_expr(&c.value, &mut cenv);
+        if let Some(t) = &c.ty {
+            if !type_compatible(t, &inferred) {
+                ctx.diagnostics.push(Diagnostic {
+                    code: "E0303",
+                    severity: "error",
+                    span: c.span,
+                    message: format!(
+                        "Type incompatible pour `const {}` : annote `{}`, la valeur est de type `{}`",
+                        c.name,
+                        t.to_kora(),
+                        inferred.to_kora()
+                    ),
+                    hint: Some(format!(
+                        "Convertissez la valeur explicitement (ex. `... as {}`) ou changez l'annotation.",
+                        t.to_kora()
+                    )),
+                    patch_line: None,
+                    patch_with: None,
+                });
+            }
+        }
+        let final_ty = match &c.ty {
+            Some(t) => t.clone(),
+            None => inferred,
+        };
+        globals.push((c.name.clone(), final_ty));
+    }
+
     // Check each function body
     for f in &program.functions {
         let mut env: HashMap<String, (Type, bool)> = HashMap::new();
         for p in &f.params {
             env.insert(p.name.clone(), (p.ty.clone(), p.is_mut));
+        }
+        // Constantes de premier niveau (les parametres gardent la priorite en cas de homonymie).
+        for (gname, gty) in &globals {
+            env.entry(gname.clone()).or_insert((gty.clone(), false));
         }
         let declared: HashSet<Effect> = f.effects.iter().copied().collect();
         let mut ctx = FnCtx {
@@ -718,6 +809,7 @@ impl<'a> FnCtx<'a> {
     fn check_stmt(&mut self, stmt: &Stmt, env: &mut HashMap<String, (Type, bool)>) {
         match stmt {
             Stmt::Let {
+                is_const: _,
                 is_mut,
                 name,
                 ty,

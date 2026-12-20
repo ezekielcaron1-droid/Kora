@@ -14,6 +14,16 @@ pub fn format_program(program: &Program) -> String {
         }
         out.push('\n');
     }
+    for c in &program.consts {
+        out.push_str(&format!("const {}", c.name));
+        if let Some(t) = &c.ty {
+            out.push_str(&format!(": {}", t.to_kora()));
+        }
+        out.push_str(&format!(" = {}\n", fmt_expr(&c.value)));
+    }
+    if !program.consts.is_empty() {
+        out.push('\n');
+    }
     let mut first = true;
     for s in &program.structs {
         if s.name.contains('.') {
@@ -158,6 +168,7 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
     let pad = "    ".repeat(indent);
     match stmt {
         Stmt::Let {
+            is_const,
             is_mut,
             name,
             ty,
@@ -165,7 +176,13 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
             ..
         } => {
             out.push_str(&pad);
-            out.push_str(if *is_mut { "let mut " } else { "let " });
+            out.push_str(if *is_const {
+                "const "
+            } else if *is_mut {
+                "let mut "
+            } else {
+                "let "
+            });
             out.push_str(name);
             if let Some(t) = ty {
                 out.push_str(&format!(": {}", t.to_kora()));
@@ -302,7 +319,14 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
 fn fmt_expr(expr: &Expr) -> String {
     match expr {
         Expr::Int(v, _) => v.to_string(),
-        Expr::Float(v, _) => format!("{}", v),
+        Expr::Float(v, _) => {
+            let t = format!("{}", v);
+            if t.contains('.') || t.contains('e') || t.contains('E') {
+                t
+            } else {
+                format!("{}.0", t)
+            }
+        }
         Expr::Bool(b, _) => b.to_string(),
         Expr::Str(s, _) => format!("\"{}\"", s),
         Expr::Var(n, _) => n.clone(),

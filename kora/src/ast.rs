@@ -98,9 +98,18 @@ impl Effect {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub imports: Vec<(String, Span)>,
+    pub consts: Vec<ConstDef>,
     pub enums: Vec<EnumDef>,
     pub structs: Vec<StructDef>,
     pub functions: Vec<FnDef>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConstDef {
+    pub name: String,
+    pub ty: Option<Type>,
+    pub value: Expr,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -176,6 +185,7 @@ pub struct FnDef {
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let {
+        is_const: bool,
         is_mut: bool,
         name: String,
         ty: Option<Type>,

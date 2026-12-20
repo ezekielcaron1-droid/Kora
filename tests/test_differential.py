@@ -53,6 +53,7 @@ SNIPPETS = [
 
     ("modules_pub", "mod math\n    pub fn square(x: i64) -> i64\n        return x * x\n\n    pub fn addmul(a: i64, b: i64) -> i64\n        return a + b * 2\n\nmod outer\n    pub fn one() -> i64\n        return 1\n\n    mod inner\n        pub fn two() -> i64\n            return 2\n\nfn main() !io\n    print(math.square(5))\n    print(math.addmul(3, 4))\n    print(outer.one())\n    print(outer.inner.two())\n"),
 
+    ("const_int", "const N = 5\nconst BIG = (N + 3) * 2 - 1\nconst NEG = -7\n\nfn shadow(N: i64) -> i64\n    return N * 100\n\nfn localdef() -> i64\n    let N = 9\n    return N + 1\n\nfn main() !io\n    let mut total = 0\n    for i in 0..N\n        total = total + i * BIG\n    print(total)\n    print(NEG)\n    print(shadow(2))\n    print(localdef())\n"),
 ]
 
 # Constructions que la VM execute mais que le backend natif refuse explicitement
@@ -108,6 +109,11 @@ NATIVE_UNSUPPORTED = [
         "native_rejects_defer",
         'fn greet() -> i64 !io\n    defer print("fin 1")\n    defer print("fin 2")\n    print("corps")\n    return 7\n\nfn early(n: i64) -> i64 !io\n    defer print("quitte")\n    if n == 1\n        defer print("bloc if")\n        print("dans if")\n        return 1\n    print("apres")\n    return 0\n\nfn main() !io\n    print(greet())\n    print(early(1))\n    print(early(0))\n',
         "corps\nfin 2\nfin 1\n7\ndans if\nbloc if\nquitte\n1\napres\nquitte\n0",
+    ),
+    (
+        "native_rejects_const_float",
+        'const PI: f64 = 3.5\nconst N = 5\n\nfn area(r: f64) -> f64\n    return PI * r * r\n\nfn main() !io\n    print(area(2.0))\n    print(N)\n',
+        "14.000000\n5",
     ),
 ]
 
