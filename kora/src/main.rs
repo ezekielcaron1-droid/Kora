@@ -172,7 +172,24 @@ fn main() {
     }
 
     let cmd = args[1].as_str();
-    let file = &args[2];
+    // `-g` / `--debug` peut preceder le fichier (`kora build -g hello.kora`) ; les
+    // autres options (`-o`, `--target`, `--json`) restent attendues apres le fichier.
+    let mut file_idx = 2usize;
+    while file_idx < args.len() {
+        let a = args[file_idx].as_str();
+        if a == "-g" || a == "--debug" {
+            file_idx += 1;
+        } else if a == "--target" || a == "-o" {
+            file_idx += 2;
+        } else {
+            break;
+        }
+    }
+    if file_idx >= args.len() {
+        print_usage();
+        process::exit(1);
+    }
+    let file = &args[file_idx];
     let json_mode = args.iter().any(|a| a == "--json");
 
     let src = match fs::read_to_string(file) {
@@ -347,8 +364,17 @@ fn main() {
                     }
                 });
 
+            // `-g` / `--debug` : ajoute les symboles de debug (DWARF v4 + .symtab pour
+            // ELF, table de symboles COFF pour PE). Sans ce drapeau, sortie inchangee.
+            let debug = args.iter().any(|a| a == "-g" || a == "--debug");
             let compiled = if linux {
-                x64_pe::compile_to_elf(&program)
+                if debug {
+                    x64_pe::compile_to_elf_debug(&program, file)
+                } else {
+                    x64_pe::compile_to_elf(&program)
+                }
+            } else if debug {
+                x64_pe::compile_to_pe_debug(&program, file)
             } else {
                 x64_pe::compile_to_pe(&program)
             };
@@ -369,15 +395,17 @@ fn main() {
                             );
                         }
                         println!(
-                            "Compilé en natif x86-64 ELF (Linux) : {} ({} octets, 0 dépendance libc)",
+                            "Compilé en natif x86-64 ELF (Linux) : {} ({} octets, 0 dépendance libc{})",
                             out_path,
-                            bytes.len()
+                            bytes.len(),
+                            if debug { ", symboles DWARF" } else { "" }
                         );
                     } else {
                         println!(
-                            "Compilé en natif x86-64 PE32+ : {} ({} octets, 0 dépendance CRT)",
+                            "Compilé en natif x86-64 PE32+ : {} ({} octets, 0 dépendance CRT{})",
                             out_path,
-                            bytes.len()
+                            bytes.len(),
+                            if debug { ", symboles COFF" } else { "" }
                         );
                     }
                 }
@@ -462,4 +490,5 @@ fn print_usage() {
     eprintln!("  kora build <file.kora> -o out.exe Compile en exécutable natif (PE32+ par défaut sur Windows)");
     eprintln!("  kora build <file.kora> --target linux -o out   Compile en exécutable natif Linux x86-64 (ELF64, zéro libc)");
     eprintln!("  kora build <file.kora> --target windows -o out.exe  Force la cible Windows (PE32+, zéro CRT)");
+    eprintln!("  kora build -g <file.kora> -o out  Ajoute les symboles de debug (COFF pour PE32+, DWARF v4 + .symtab pour ELF64)");
 }

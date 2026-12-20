@@ -266,6 +266,27 @@ pub enum Stmt {
     Continue(Span),
 }
 
+impl Stmt {
+    /// Ligne source de debut du statement (pour les tables de debug DWARF/COFF).
+    pub fn span(&self) -> Span {
+        match self {
+            Stmt::Let { span, .. }
+            | Stmt::Destructure { span, .. }
+            | Stmt::Assign { span, .. }
+            | Stmt::If { span, .. }
+            | Stmt::While { span, .. }
+            | Stmt::ForRange { span, .. }
+            | Stmt::ForIn { span, .. }
+            | Stmt::Match { span, .. }
+            | Stmt::Region { span, .. }
+            | Stmt::Defer { span, .. }
+            | Stmt::Return { span, .. }
+            | Stmt::Expr { span, .. } => *span,
+            Stmt::Break(s) | Stmt::Continue(s) => *s,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum AssignTarget {
     Var(String),

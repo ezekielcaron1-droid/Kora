@@ -64,6 +64,12 @@ jobs:
           python tests/test_lsp.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Symboles de debug (COFF PE32+ / DWARF ELF)
+        shell: pwsh
+        run: |
+          python tests/test_debug.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Benchmarks Grand Slam + stress
         shell: pwsh
         run: |
@@ -96,6 +102,9 @@ jobs:
 
       - name: Backend Linux (ELF x86-64 zero libc) - differentiel vs VM, E/S, panics, format
         run: python3 tests/test_linux.py
+
+      - name: Symboles de debug (DWARF v4 + .symtab : readelf, execution ELF -g)
+        run: python3 tests/test_debug.py
 
       - name: Publier le compilateur Linux (artefact telechargeable)
         uses: actions/upload-artifact@v4

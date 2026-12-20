@@ -350,6 +350,13 @@ struct Codegen<'a> {
     linux: bool,
     // Fonctions declarees `extern "C"` (FFI C portable) : slot logique TOTAL_IMPORTS + i.
     externs: Vec<ExternInfo>,
+    // Symboles de debug (`kora build -g` / `--debug`).
+    debug: bool,
+    debug_file: String,
+    // (offset dans .text, ligne source 1-based) par statement (hors inlining).
+    line_entries: Vec<(usize, u32)>,
+    // (nom, offset dans .text, taille) de chaque fonction.
+    fn_ranges: Vec<(String, usize, usize)>,
 }
 
 #[derive(Clone)]
@@ -463,6 +470,10 @@ impl<'a> Codegen<'a> {
             used_imports: vec![false; TOTAL_IMPORTS + externs.len()],
             linux,
             externs,
+            debug: false,
+            debug_file: String::new(),
+            line_entries: Vec::new(),
+            fn_ranges: Vec::new(),
         }
     }
 
@@ -3959,6 +3970,10 @@ impl<'a> Codegen<'a> {
     }
 
     fn compile_stmt(&mut self, stmt: &Stmt) -> Result<(), String> {
+        if self.debug && self.inline_depth == 0 {
+            let line = stmt.span().line as u32;
+            self.line_entries.push((self.code.len(), line));
+        }
         match stmt {
             Stmt::Let {
                 name, ty, value, ..
@@ -7103,7 +7118,28 @@ impl<'a> Codegen<'a> {
             // IAT ELF : une entree de 8 octets par slot, a l'offset `slot * 8` de `.rdata`.
             let slot_iat: Vec<usize> = (0..TOTAL_IMPORTS).map(|i| i * 8).collect();
             self.apply_relocs(text_base, rdata_vaddr, &slot_iat, str_pool_off, bss_vaddr)?;
-            return Ok(build_elf(&self.code, &iat, &self.str_pool, LINUX_BSS_SIZE));
+            let mut out = build_elf(&self.code, &iat, &self.str_pool, LINUX_BSS_SIZE);
+            if self.debug {
+                let file_rdata_off = ELF_TEXT_OFF + rdata_off;
+                let dbg = ElfDebug {
+                    file: &self.debug_file,
+                    funcs: &self.fn_ranges,
+                    lines: &self.line_entries,
+                };
+                out = append_debug_sections(
+                    &out,
+                    ELF_TEXT_VADDR,
+                    ELF_TEXT_OFF,
+                    text_vsize,
+                    rdata_vaddr as u64,
+                    file_rdata_off,
+                    rdata_len,
+                    bss_vaddr as u64,
+                    LINUX_BSS_SIZE,
+                    &dbg,
+                );
+            }
+            return Ok(out);
         }
 
         // ---- ELF dynamique (extern "C") ----
@@ -7169,14 +7205,35 @@ impl<'a> Codegen<'a> {
         }
         let slot_iat: Vec<usize> = (0..nslots).map(|i| i * 8).collect();
         self.apply_relocs(text_base, rdata_vaddr, &slot_iat, str_pool_off, bss_vaddr)?;
-        Ok(build_elf_dynamic(
+        let mut out = build_elf_dynamic(
             &self.code,
             &iat,
             &self.str_pool,
             LINUX_BSS_SIZE,
             iat_bytes,
             &dyn_names,
-        ))
+        );
+        if self.debug {
+            let file_rdata_off = ELF_TEXT_OFF + rdata_off;
+            let dbg = ElfDebug {
+                file: &self.debug_file,
+                funcs: &self.fn_ranges,
+                lines: &self.line_entries,
+            };
+            out = append_debug_sections(
+                &out,
+                ELF_TEXT_VADDR,
+                ELF_TEXT_OFF,
+                text_vsize,
+                rdata_vaddr as u64,
+                file_rdata_off,
+                rdata_len,
+                bss_vaddr as u64,
+                LINUX_BSS_SIZE,
+                &dbg,
+            );
+        }
+        Ok(out)
     }
 
     fn build_pe(mut self) -> Result<Vec<u8>, String> {
@@ -7390,6 +7447,39 @@ impl<'a> Codegen<'a> {
         // Copy section data
         pe[text_raw_off..text_raw_off + self.code.len()].copy_from_slice(&self.code);
         pe[rdata_raw_off..rdata_raw_off + rdata.len()].copy_from_slice(&rdata);
+
+        // Symboles de debug (`-g`) : table de symboles COFF + table de chaines, ajoutees
+        // apres les donnees des sections (ignorees par le chargeur Windows).
+        if self.debug {
+            let symtab_off = pe.len();
+            let mut syms: Vec<u8> = Vec::new();
+            let mut strtab: Vec<u8> = vec![0, 0, 0, 0]; // taille (u32) en tete
+            for (name, off, _size) in &self.fn_ranges {
+                if name.len() <= 8 {
+                    let mut n = [0u8; 8];
+                    n[..name.len()].copy_from_slice(name.as_bytes());
+                    syms.extend_from_slice(&n);
+                } else {
+                    let soff = strtab.len() as u32;
+                    syms.extend_from_slice(&0u32.to_le_bytes());
+                    syms.extend_from_slice(&soff.to_le_bytes());
+                    strtab.extend_from_slice(name.as_bytes());
+                    strtab.push(0);
+                }
+                syms.extend_from_slice(&(*off as u32).to_le_bytes()); // Value (offset dans .text)
+                syms.extend_from_slice(&1i16.to_le_bytes()); // SectionNumber: .text
+                syms.extend_from_slice(&0x20u16.to_le_bytes()); // Type: function
+                syms.push(2); // StorageClass: IMAGE_SYM_CLASS_EXTERNAL
+                syms.push(0); // NumberOfAuxSymbols
+            }
+            let nsyms = self.fn_ranges.len() as u32;
+            let st_len = strtab.len() as u32;
+            strtab[0..4].copy_from_slice(&st_len.to_le_bytes());
+            pe[0x8C..0x90].copy_from_slice(&(symtab_off as u32).to_le_bytes()); // PointerToSymbolTable
+            pe[0x90..0x94].copy_from_slice(&nsyms.to_le_bytes()); // NumberOfSymbols
+            pe.extend_from_slice(&syms);
+            pe.extend_from_slice(&strtab);
+        }
 
         Ok(pe)
     }
@@ -7933,6 +8023,16 @@ pub fn compile_to_elf(program: &Program) -> Result<Vec<u8>, String> {
     compile_native(program, true)
 }
 
+/// Compile vers l'exécutable natif Windows avec symboles de debug COFF (`-g`).
+pub fn compile_to_pe_debug(program: &Program, file: &str) -> Result<Vec<u8>, String> {
+    compile_native_opts(program, false, Some(file))
+}
+
+/// Compile vers l'exécutable natif Linux avec sections DWARF v4 + `.symtab` (`-g`).
+pub fn compile_to_elf_debug(program: &Program, file: &str) -> Result<Vec<u8>, String> {
+    compile_native_opts(program, true, Some(file))
+}
+
 /// Evaluation a la compilation d'une expression entiere constante (`const` de premier niveau).
 fn eval_const_int(e: &Expr, known: &HashMap<String, i64>) -> Option<i64> {
     match e {
@@ -7984,6 +8084,14 @@ fn eval_const_int(e: &Expr, known: &HashMap<String, i64>) -> Option<i64> {
 }
 
 fn compile_native(program: &Program, linux: bool) -> Result<Vec<u8>, String> {
+    compile_native_opts(program, linux, None)
+}
+
+fn compile_native_opts(
+    program: &Program,
+    linux: bool,
+    debug_file: Option<&str>,
+) -> Result<Vec<u8>, String> {
     if let Some(f) = program.functions.iter().find(|f| !f.type_params.is_empty()) {
         return Err(format!(
             "fonction générique `{}[{}]` : non supportée par le backend natif (utilisez `kora run`)",
@@ -8017,13 +8125,21 @@ fn compile_native(program: &Program, linux: bool) -> Result<Vec<u8>, String> {
     }
     let mut cg = Codegen::new(program, linux);
     cg.global_consts = global_consts;
+    if let Some(f) = debug_file {
+        cg.debug = true;
+        cg.debug_file = f.to_string();
+    }
     cg.emit_entry_stub();
     cg.emit_flush_stdout_helper();
     cg.emit_print_str_helper();
     cg.emit_print_i64_helper();
     cg.emit_panic_helpers();
     for f in &program.functions {
+        let start = cg.code.len();
         cg.compile_fn(f)?;
+        let end = cg.code.len();
+        cg.fn_ranges
+            .push((f.name.clone(), start, end.saturating_sub(start)));
     }
     // Dead-helper stripping: emit optional runtime groups ONLY if referenced by user code!
     let need_print_f64 = cg.relocs.iter().any(|r| matches!(r.target, RelocTarget::PrintF64Helper));

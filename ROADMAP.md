@@ -13,11 +13,12 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   E0000-E0315) ; fonctionnalités de langage (enums/`match`, génériques, structures, tuples,
   slices, modules, closures, `defer`, `const`, destructuration, interpolation) ; **FFI C portable
   `extern "C"`** (PE32+ via `ucrtbase.dll`, ELF dynamique `libc`/`libm` avec trampolines ABI
-  Win64 → SysV) ; serveur **LSP** `kora lsp` (diagnostics, survol, complétion, formatage).
-  Voir CHANGELOG.md.
+  Win64 → SysV) ; serveur **LSP** `kora lsp` (diagnostics, survol, complétion, formatage) ;
+  **symboles de debug** `kora build -g|--debug` (table COFF pour PE32+, DWARF v4 + `.symtab`
+  pour ELF64, statique et dynamique). Voir CHANGELOG.md.
 - **Restant à faire (listes v0.4.0)** : bytecode VM/JIT complet ; natif : accès de champs
   hors motif, enums/`match`, génériques, structures, tuples, slices, closures, `defer`,
-  destructuration et interpolation ; DWARF/PDB ; stdlib : hash map, set, formatage
+  destructuration et interpolation ; stdlib : hash map, set, formatage
   `"{x}"`, random ; réduction de la taille ELF ; SIMD/vectorisation réelle ; allocation de
   registres avancée ; packaging Linux/scoop/winget ; auto-hébergement ; macOS (Mach-O) et
   ARM64.

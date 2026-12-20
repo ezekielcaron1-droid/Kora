@@ -9,7 +9,8 @@ _(Rien pour l'instant.)_
 ## [0.4.0] — 2026-12-20
 
 Priorité **VM (`kora run`)** et **expérience développeur**, puis les fonctionnalités de langage et
-la FFI C portable (`extern "C"`) ; le reste de la liste v0.4.0 (LSP, DWARF, stdlib…) est reporté
+la FFI C portable (`extern "C"`), le serveur LSP et les symboles de debug ; le reste de la liste
+v0.4.0 (stdlib…) est reporté
 et détaillé dans ROADMAP.md.
 
 ### VM plus rapide (fast-paths alignés sur le backend natif)
@@ -226,10 +227,31 @@ et détaillé dans ROADMAP.md.
   E0002 / E0302 / E0303 / E0312 / E0222, survol, complétion, formatage, erreurs, arrêt) ;
   branché dans la CI Windows (job `build-test`).
 
+### Symboles de debug (`kora build -g` / `--debug`)
+- Nouvelle option `-g` / `--debug` (avant ou après le fichier, `--target`/`-o` acceptés avant) :
+  ajoute les symboles de debug sans changer le comportement du binaire ; sans l'option, la sortie
+  reste **octet pour octet identique** (aucune table, aucun en-tête de section).
+- **PE32+** : table de symboles **COFF** en fin de fichier (`PointerToSymbolTable` /
+  `NumberOfSymbols` de l'en-tête COFF, entrées de 18 octets : `Value` = offset dans `.text`,
+  `SectionNumber` = 1, `Type` = 0x20, `StorageClass` = 2 ; noms ≤ 8 caractères en ligne, sinon
+  table de chaînes `u32` taille + chaînes NUL). Le PE `-g` s'exécute à l'identique.
+- **ELF64** : sections DWARF v4 `.debug_abbrev` / `.debug_info` / `.debug_line` +
+  `.symtab` / `.strtab` / `.shstrtab` et table d'en-têtes de sections (`e_shnum = 10`,
+  `e_shstrndx = 9`), ajoutées hors `PT_LOAD` (`p_filesz` inchangé) pour l'ELF statique comme pour
+  l'ELF dynamique (`extern "C"`) ; lignes des statements dans `.debug_line`, fonctions
+  (`STT_FUNC`, `STB_GLOBAL`, adresse + taille) dans `.symtab`.
+- Instrumentation du codegen : `Stmt::span()` (`ast.rs`), enregistrement `(offset, ligne)` par
+  statement hors inlining, plages des fonctions autour de `compile_fn` ;
+  `compile_to_pe_debug` / `compile_to_elf_debug` (`compile_native_opts`).
+- Tests : nouveau `tests/test_debug.py` (stdlib seule : parseur COFF, en-têtes ELF, parseurs
+  `.debug_abbrev` / `.debug_info` / `.debug_line` (machine à états DWARF v4) / `.symtab`,
+  cohérence lignes ↔ fonctions, ELF dynamique, préfixe d'image inchangé, exécution du PE `-g` ;
+  `readelf` et exécution de l'ELF `-g` en CI Linux) ; branché dans les CI Windows et Linux.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - Réduction de l'écart VM ↔ natif pour les accès de champs hors motif (`for x in vec` est fait).
-- Symboles de debug (DWARF/PDB), hash map/set/random/formatage de chaînes.
+- Hash map/set/random/formatage de chaînes.
 - Taille ELF, vectorisation SIMD, packaging Linux/scoop/winget, auto-hébergement, macOS/ARM64.
 
 ## [0.3.0] — 2026-12-20

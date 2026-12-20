@@ -818,9 +818,9 @@ kora ast   <fichier.kora> [--json]    Exporte l'AST en JSON (pour IA)
 kora fmt   <fichier.kora>             Formate en syntaxe canonique (sur stdout)
 kora lsp                              Lance le serveur LSP (JSON-RPC 2.0 sur stdin/stdout)
 kora run   <fichier.kora>             Exécute via la VM Kora
-kora build <fichier.kora> [--target windows|linux] [-o sortie]
+kora build <fichier.kora> [--target windows|linux] [-o sortie] [-g|--debug]
                                       Compile en natif x86-64 : PE32+ Windows (0 CRT)
-                                      ou ELF64 Linux (0 libc)
+                                      ou ELF64 Linux (0 libc) ; -g ajoute les symboles de debug
 ```
 
 - `kora build` produit un exécutable autonome de 2 à 10 Ko (`hello` : 2 048 octets,
@@ -831,6 +831,8 @@ kora build <fichier.kora> [--target windows|linux] [-o sortie]
   (Windows) ou `a.out` (Linux).
 - Le sous-système PE est **CUI (console)** par défaut et passe en **WINDOWS (GUI)**
   automatiquement si le programme utilise une fonction Win32 hors kernel32 (cible Windows).
+- **Symboles de debug** : `-g` ou `--debug` (avant ou après le fichier) ajoute les tables de
+  debug (voir § 13 quater). Sans ce drapeau, les binaires sont **inchangés** (mêmes octets).
 - Codes de sortie : `0` succès, `1` erreur (compilation/VM), `101` panic à l'exécution.
 
 ### 13 bis. Cible Linux (`--target linux`, ELF64, zéro libc par défaut)
@@ -839,7 +841,6 @@ kora build <fichier.kora> [--target windows|linux] [-o sortie]
   un seul segment `PT_LOAD` (RWX), ni `PT_INTERP` ni `PT_DYNAMIC` : le binaire ne dépend ni de
   `libc` ni de `ld.so`. Dès qu'un `extern "C"` est déclaré, l'ELF passe en mode **dynamique**
   (voir la puce « FFI C » ci-dessous et le § 5 terdecies).
-  (RWX), ni `PT_INTERP` ni `PT_DYNAMIC` : le binaire ne dépend ni de `libc` ni de `ld.so`.
 - **Runtime** : le même code machine que la cible Windows (ABI Win64 interne) ; seuls les
   appels aux 16 imports kernel32 sont redirigés, via une table d'adresses en `.rdata`, vers
   des shims en appels système Linux directs (`kora/src/elf_linux.rs`) : `exit_group`,
@@ -898,6 +899,37 @@ de lancer une commande comme serveur LSP (`kora lsp`).
   (`$/setTrace`, `$/cancelRequest`…) ignorée ; JSON invalide → `-32700`.
 - **Validation** : `python tests/test_lsp.py` (stdlib seule, Windows ou Linux ; 22 cas),
   exécuté par la CI (job `build-test`).
+
+### 13 quater. Symboles de debug (`kora build -g` / `--debug`)
+
+`kora build fichier.kora -g -o sortie` (ou `--debug`, placé avant ou après le fichier) ajoute des
+symboles de debug au binaire natif. Sans le drapeau, la sortie est **strictement identique**
+(aucune table ajoutée). Le format dépend de la cible :
+
+- **PE32+ (Windows)** : table de symboles **COFF** placée après les données des sections
+  (`PointerToSymbolTable` / `NumberOfSymbols` de l'en-tête COFF), une entrée de 18 octets par
+  fonction Kora (`Value` = offset dans `.text`, `SectionNumber` = 1, `Type` = 0x20 fonction,
+  `StorageClass` = 2 externe), noms de 8 caractères ou moins en ligne, noms plus longs dans la
+  table de chaînes (`u32` taille en tête + chaînes NUL). Ignorée par le chargeur Windows : le
+  binaire s'exécute à l'identique. Ce n'est **pas** un fichier PDB.
+- **ELF64 (Linux)** : sections **DWARF v4** non-ALLOC ajoutées après l'image existante
+  (segment `PT_LOAD` et `p_filesz` inchangés) + table d'en-têtes de sections (`e_shoff`,
+  `e_shnum = 10`, `e_shstrndx = 9`) : `.text`, `.rdata`, `.bss` (NOBITS), `.debug_abbrev`,
+  `.debug_info` (une unité de compilation : `DW_AT_name`, `DW_AT_comp_dir`, `DW_AT_low_pc`,
+  `DW_AT_high_pc`, `DW_AT_stmt_list`), `.debug_line` (programme d'état : `DW_LNE_set_address`,
+  `DW_LNS_advance_pc` / `advance_line` / `copy` par statement, `end_sequence`), `.symtab`
+  (symbole nul + une entrée `STT_FUNC` / `STB_GLOBAL` par fonction, `st_value` = adresse
+  virtuelle, `st_size` = taille), `.strtab`, `.shstrtab`. Lisible par `readelf`, `gdb`,
+  `objdump` ou tout débogueur DWARF. Fonctionne pour l'ELF statique et pour l'ELF dynamique
+  (`extern "C"`).
+- **Portée** : noms et plages des fonctions, ligne source de chaque statement (offsets dans
+  `.text`, lignes 1-based) ; pas encore de variables locales ni de types, et pas de
+  correspondance instruction par instruction ; le code inline est rattaché à la fonction
+  appelante.
+- **Validation** : `python tests/test_debug.py` (stdlib seule : parseur COFF, en-têtes ELF,
+  `.debug_abbrev` / `.debug_info` / `.debug_line` / `.symtab`, exécution du PE `-g` ; en CI
+  Linux : `readelf --debug-dump=info|decodedline`, `readelf -s|-l|-S` et exécution de l'ELF
+  `-g`).
 
 ## 14. Limites actuelles (V0.2)
 
