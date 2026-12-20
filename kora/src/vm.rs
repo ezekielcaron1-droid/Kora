@@ -37,6 +37,10 @@ pub enum Value {
         variant: String,
         fields: Vec<Value>,
     },
+    Struct {
+        type_name: String,
+        fields: std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>>,
+    },
     Table(Rc<RefCell<SoaTable>>),
     VecInt(Rc<RefCell<Vec<i64>>>),
     VecFloat(Rc<RefCell<Vec<f64>>>),
@@ -95,6 +99,14 @@ impl Value {
                     let parts: Vec<String> = fields.iter().map(Value::to_display).collect();
                     format!("{}.{}({})", enum_name, variant, parts.join(", "))
                 }
+            }
+            Value::Struct { type_name, fields } => {
+                let b = fields.borrow();
+                let parts: Vec<String> = b
+                    .iter()
+                    .map(|(n, v)| format!("{}: {}", n, Value::to_display(v)))
+                    .collect();
+                format!("{} {{ {} }}", type_name, parts.join(", "))
             }
             Value::Table(t) => format!("table[{}](len={})", t.borrow().struct_name, t.borrow().len),
             Value::VecInt(v) => format!("vec[i64](len={})", v.borrow().len()),
@@ -667,14 +679,45 @@ impl<'a> Vm<'a> {
                         }
                         env.insert(name.clone(), new_v);
                     }
-                    AssignTarget::Field(obj, field) => {
-                        if let Some(Value::RowRef { table, index }) = env.get(obj).cloned() {
-                            let mut tbl = table.borrow_mut();
-                            if let Some(col) = tbl.columns.get_mut(field) {
-                                let cur = Value::Float(col[index]);
-                                let new_v = apply_assign_op(cur, *op, rhs)?;
-                                col[index] = new_v.as_f64();
+                    AssignTarget::Field(obj, path) => {
+                        let root = env.get(obj).cloned();
+                        match root {
+                            Some(Value::RowRef { table, index }) if path.len() == 1 => {
+                                let mut tbl = table.borrow_mut();
+                                if let Some(col) = tbl.columns.get_mut(&path[0]) {
+                                    let cur = Value::Float(col[index]);
+                                    let new_v = apply_assign_op(cur, *op, rhs)?;
+                                    col[index] = new_v.as_f64();
+                                }
                             }
+                            Some(Value::Struct { fields, .. }) if !path.is_empty() => {
+                                let mut cur = Some(fields);
+                                for seg in &path[..path.len() - 1] {
+                                    let next = cur.as_ref().and_then(|f| {
+                                        f.borrow().iter().find(|(n, _)| n == seg).and_then(|(_, v)| match v {
+                                            Value::Struct { fields, .. } => Some(fields.clone()),
+                                            _ => None,
+                                        })
+                                    });
+                                    cur = next;
+                                }
+                                if let Some(last) = cur {
+                                    let fname = &path[path.len() - 1];
+                                    let existing = last
+                                        .borrow()
+                                        .iter()
+                                        .find(|(n, _)| n == fname)
+                                        .map(|(_, v)| v.clone());
+                                    if let Some(old) = existing {
+                                        let nv = apply_assign_op(old, *op, rhs)?;
+                                        let mut b = last.borrow_mut();
+                                        if let Some(slot) = b.iter_mut().find(|(n, _)| n == fname) {
+                                            slot.1 = nv;
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
                     }
                     AssignTarget::Index(arr, idx_expr) => {
@@ -928,9 +971,39 @@ impl<'a> Vm<'a> {
                     fields,
                 })
             }
+            Expr::StructLit { struct_name, fields, span: _ } => {
+                let mut provided: Vec<(String, Value)> = Vec::new();
+                for (fname, fexpr, _) in fields {
+                    let v = self.eval_expr(fexpr, env)?;
+                    provided.push((fname.clone(), v));
+                }
+                let mut ordered: Vec<(String, Value)> = Vec::new();
+                if let Some(sdef) = self.structs.get(struct_name) {
+                    for f in &sdef.fields {
+                        let v = provided
+                            .iter()
+                            .find(|(n, _)| n == &f.name)
+                            .map(|(_, v)| v.clone())
+                            .unwrap_or(Value::Unit);
+                        ordered.push((f.name.clone(), v));
+                    }
+                } else {
+                    ordered = provided;
+                }
+                Ok(Value::Struct {
+                    type_name: struct_name.clone(),
+                    fields: std::rc::Rc::new(std::cell::RefCell::new(ordered)),
+                })
+            }
             Expr::Field { obj, field, .. } => {
                 let o = self.eval_expr(obj, env)?;
                 match o {
+                    Value::Struct { fields, .. } => Ok(fields
+                        .borrow()
+                        .iter()
+                        .find(|(n, _)| n == field)
+                        .map(|(_, v)| v.clone())
+                        .unwrap_or(Value::Unit)),
                     Value::Table(t) if field == "len" => Ok(Value::Int(t.borrow().len as i64)),
                     Value::VecInt(v) if field == "len" => Ok(Value::Int(v.borrow().len() as i64)),
                     Value::VecFloat(v) if field == "len" => Ok(Value::Int(v.borrow().len() as i64)),

@@ -790,7 +790,61 @@ impl<'a> FnCtx<'a> {
                             });
                         }
                     },
-                    AssignTarget::Field(obj, _) => {
+                    AssignTarget::Field(obj, path) => {
+                        if env.get(obj).is_none() {
+                            self.diagnostics.push(Diagnostic {
+                                code: "E0202",
+                                severity: "error",
+                                span: *span,
+                                message: format!("Variable inconnue `{}`", obj),
+                                hint: None,
+                                patch_line: None,
+                                patch_with: None,
+                            });
+                        }
+                        let mut cur_ty = env.get(obj).map(|(t, _)| t.clone());
+                        for seg in path.iter() {
+                            let next = match &cur_ty {
+                                Some(Type::Named(sname)) => match self.structs.get(sname) {
+                                    Some(sdef) => match sdef.fields.iter().find(|f| &f.name == seg) {
+                                        Some(fd) => Some(fd.ty.clone()),
+                                        None => {
+                                            self.diagnostics.push(Diagnostic {
+                                                code: "E0210",
+                                                severity: "error",
+                                                span: *span,
+                                                message: format!("Champ `{}` inexistant sur le type `{}`", seg, sname),
+                                                hint: None,
+                                                patch_line: None,
+                                                patch_with: None,
+                                            });
+                                            None
+                                        }
+                                    },
+                                    None => None,
+                                },
+                                _ => None,
+                            };
+                            cur_ty = next;
+                        }
+                        if let Some(fty) = &cur_ty {
+                            if !type_compatible(fty, &value_ty) {
+                                self.diagnostics.push(Diagnostic {
+                                    code: "E0303",
+                                    severity: "error",
+                                    span: *span,
+                                    message: format!(
+                                        "Affectation incompatible au champ `.{}` : type attendu `{}`, la valeur est de type `{}`",
+                                        path.join("."),
+                                        fty.to_kora(),
+                                        value_ty.to_kora()
+                                    ),
+                                    hint: Some("Convertissez la valeur explicitement avant de l'affecter.".to_string()),
+                                    patch_line: None,
+                                    patch_with: None,
+                                });
+                            }
+                        }
                         if let Some((_, is_mut)) = env.get(obj) {
                             if !*is_mut {
                                 self.diagnostics.push(Diagnostic {
@@ -1379,6 +1433,91 @@ impl<'a> FnCtx<'a> {
                     }
                 }
             }
+            Expr::StructLit { struct_name, fields, span } => {
+                let sfields: Option<Vec<(String, Type)>> = self
+                    .structs
+                    .get(struct_name)
+                    .map(|s| s.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect());
+                let mut seen: Vec<String> = Vec::new();
+                for (fname, fexpr, fspan) in fields {
+                    let vty = self.check_expr(fexpr, env);
+                    if seen.iter().any(|n| n == fname) {
+                        self.diagnostics.push(Diagnostic {
+                            code: "E0217",
+                            severity: "error",
+                            span: *fspan,
+                            message: format!("Champ `{}` fourni deux fois dans le littéral de `{}`", fname, struct_name),
+                            hint: None,
+                            patch_line: None,
+                            patch_with: None,
+                        });
+                    }
+                    seen.push(fname.clone());
+                    if let Some(sf) = &sfields {
+                        match sf.iter().find(|(n, _)| n == fname) {
+                            None => {
+                                self.diagnostics.push(Diagnostic {
+                                    code: "E0210",
+                                    severity: "error",
+                                    span: *fspan,
+                                    message: format!("Champ `{}` inexistant sur le type `{}`", fname, struct_name),
+                                    hint: None,
+                                    patch_line: None,
+                                    patch_with: None,
+                                });
+                            }
+                            Some((_, fty)) => {
+                                if !type_compatible(fty, &vty) {
+                                    self.diagnostics.push(Diagnostic {
+                                        code: "E0303",
+                                        severity: "error",
+                                        span: fexpr.span(),
+                                        message: format!(
+                                            "Champ `{}` de `{}` : type attendu `{}`, valeur de type `{}`",
+                                            fname,
+                                            struct_name,
+                                            fty.to_kora(),
+                                            vty.to_kora()
+                                        ),
+                                        hint: Some("Convertissez la valeur explicitement.".to_string()),
+                                        patch_line: None,
+                                        patch_with: None,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                match &sfields {
+                    None => {
+                        self.diagnostics.push(Diagnostic {
+                            code: "E0216",
+                            severity: "error",
+                            span: *span,
+                            message: format!("Type `{}` inconnu dans un littéral de structure", struct_name),
+                            hint: Some("Déclarez `type Nom` avant de l'utiliser.".to_string()),
+                            patch_line: None,
+                            patch_with: None,
+                        });
+                    }
+                    Some(sf) => {
+                        for (n, _) in sf {
+                            if !seen.iter().any(|s| s == n) {
+                                self.diagnostics.push(Diagnostic {
+                                    code: "E0217",
+                                    severity: "error",
+                                    span: *span,
+                                    message: format!("Champ `{}` manquant dans le littéral de `{}`", n, struct_name),
+                                    hint: Some("Fournissez tous les champs déclarés dans `type`.".to_string()),
+                                    patch_line: None,
+                                    patch_with: None,
+                                });
+                            }
+                        }
+                    }
+                }
+                Type::Named(struct_name.clone())
+            }
             Expr::Field { obj, field, span } => {
                 let ot = self.check_expr(obj, env);
                 match ot {
@@ -1539,6 +1678,7 @@ fn expr_has_io(expr: &Expr) -> bool {
         Expr::Unary { rhs, .. } => expr_has_io(rhs),
         Expr::Cast { expr, .. } => expr_has_io(expr),
         Expr::EnumCtor { args, .. } => args.iter().any(expr_has_io),
+        Expr::StructLit { fields, .. } => fields.iter().any(|(_, v, _)| expr_has_io(v)),
         Expr::Field { obj, .. } => expr_has_io(obj),
         Expr::Index { obj, index, .. } => expr_has_io(obj) || expr_has_io(index),
         Expr::TableNew { count, .. } => expr_has_io(count),

@@ -87,7 +87,7 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
             };
             let t = match target {
                 AssignTarget::Var(n) => n.clone(),
-                AssignTarget::Field(o, f) => format!("{}.{}", o, f),
+                AssignTarget::Field(o, path) => format!("{}.{}", o, path.join(".")),
                 AssignTarget::Index(a, i) => format!("{}[{}]", a, fmt_expr(i)),
             };
             out.push_str(&format!("{}{} {} {}\n", pad, t, op_s, fmt_expr(value)));
@@ -225,6 +225,13 @@ fn fmt_expr(expr: &Expr) -> String {
                 let parts: Vec<String> = args.iter().map(fmt_expr).collect();
                 format!("{}.{}({})", enum_name, variant, parts.join(", "))
             }
+        }
+        Expr::StructLit { struct_name, fields, .. } => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(n, v, _)| format!("{}: {}", n, fmt_expr(v)))
+                .collect();
+            format!("{} {{ {} }}", struct_name, parts.join(", "))
         }
         Expr::Field { obj, field, .. } => format!("{}.{}", fmt_expr(obj), field),
         Expr::Index { obj, index, .. } => format!("{}[{}]", fmt_expr(obj), fmt_expr(index)),

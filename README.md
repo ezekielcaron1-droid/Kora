@@ -459,7 +459,7 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 - Enums, `match`, `Option` et `Result` passent par la VM (`kora run`) : le backend natif les
   refuse explicitement pour l'instant. `import "chemin.kora"` est supporté (modules fusionnés,
   imports relatifs/imbriqués). Les génériques de fonctions (`fn id[T](x: T) -> T`, inférence aux appels) existent en VM ;
-  le backend natif les refuse explicitement. Les closures ne sont pas implémentées. Pas de
+  le backend natif les refuse explicitement. Les structures (littéraux `Nom { champ: valeur }`, champs `a.b.c` et mutation, imbrication) existent en VM et sont refusées explicitement en natif. Les closures ne sont pas implémentées. Pas de
   `f64` vectorisé (SIMD).
 - Chaînes et entrées en **ANSI** : les caractères hors page de code ANSI ne sont pas gérés
   (pas encore d'API Win32 Unicode `*W`). Les chaînes ne sont jamais libérées.

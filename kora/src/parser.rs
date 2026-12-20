@@ -541,18 +541,29 @@ impl Parser {
                         span,
                     });
                 }
-                if matches!(self.peek_at(1), TokenKind::Dot)
-                    && matches!(self.peek_at(2), TokenKind::Ident(_))
-                    && self.peek_assign_op(3).is_some()
-                {
+                let mut chain_len = 0usize;
+                loop {
+                    if matches!(self.peek_at(1 + chain_len * 2), TokenKind::Dot)
+                        && matches!(self.peek_at(2 + chain_len * 2), TokenKind::Ident(_))
+                    {
+                        chain_len += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if chain_len > 0 && self.peek_assign_op(1 + chain_len * 2).is_some() {
                     let (obj, span) = self.expect_ident("objet")?;
-                    self.advance(); // '.'
-                    let (field, _) = self.expect_ident("champ")?;
+                    let mut path = Vec::new();
+                    for _ in 0..chain_len {
+                        self.advance(); // '.'
+                        let (field, _) = self.expect_ident("champ")?;
+                        path.push(field);
+                    }
                     let op = self.consume_assign_op()?;
                     let value = self.parse_expr()?;
                     self.skip_newlines();
                     return Ok(Stmt::Assign {
-                        target: AssignTarget::Field(obj, field),
+                        target: AssignTarget::Field(obj, path),
                         op,
                         value,
                         span,
@@ -952,6 +963,27 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 let tok = self.advance();
+                if matches!(self.peek_kind(), TokenKind::LBrace) {
+                    self.advance();
+                    let mut fields = Vec::new();
+                    while !matches!(self.peek_kind(), TokenKind::RBrace | TokenKind::Eof) {
+                        let (fname, fspan) = self.expect_ident("nom de champ")?;
+                        self.expect(&TokenKind::Colon, "`:`")?;
+                        let fval = self.parse_expr()?;
+                        fields.push((fname, fval, fspan));
+                        if matches!(self.peek_kind(), TokenKind::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(&TokenKind::RBrace, "`}`")?;
+                    return Ok(Expr::StructLit {
+                        struct_name: name,
+                        fields,
+                        span: tok.span,
+                    });
+                }
                 if matches!(self.peek_kind(), TokenKind::LParen) {
                     self.advance();
                     let mut args = Vec::new();

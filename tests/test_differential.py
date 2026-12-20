@@ -77,6 +77,11 @@ NATIVE_UNSUPPORTED = [
         'fn id[T](x: T) -> T\n    return x\nfn first[T](a: T, b: T) -> T\n    return a\nfn max_gen[T](a: T, b: T) -> T\n    if a > b\n        return a\n    return b\nfn main() !io\n    print(id(42))\n    print(id("hello"))\n    print(max_gen(3, 8))\n    print(max_gen("a", "z"))\n',
         "42\nhello\n8\nz",
     ),
+    (
+        "native_rejects_struct_lit",
+        'type Point\n    x: i64\n    y: i64\nfn sum(p: Point) -> i64\n    return p.x + p.y\nfn main() !io\n    let mut p = Point { y: 4, x: 3 }\n    p.x = 10\n    p.y += 5\n    print(p.x)\n    print(sum(p))\n    print(p.y)\n',
+        "10\n19\n9",
+    ),
 ]
 
 # Arguments CLI par fichier du depot (en plus du chemin du programme)

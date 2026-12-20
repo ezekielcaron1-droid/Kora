@@ -64,6 +64,19 @@ dans ROADMAP.md.
 - Limites : pas de génériques de `type`/`enum`, pas de types composés (`vec[T]`), pas de
   contraintes ; les opérateurs ne sont pas polymorphes au-delà de ce que la VM accepte.
 
+### Structures complètes (VM ; rejet natif explicite)
+- Littéraux de structure `Point { y: 4, x: 3 }` (champs dans n'importe quel ordre, multi-lignes
+  avec `{ ... }`), valeurs `Value::Struct` partagées par référence (`Rc<RefCell>`), affichage
+  `Point { x: 10, y: 9 }`.
+- Accès et mutation de champs : `p.x`, `p.x = v`, `p.x += v`, chaînes `l.a.x = 7`,
+  `l.b.y += 10`, structures imbriquées, passage de structure en paramètre.
+- Vérificateur : nouveaux codes `E0216` (type inconnu dans un littéral), `E0217` (champ
+  manquant ou fourni deux fois), `E0210` réutilisé pour les champs inexistants en lecture,
+  écriture et littéral, `E0303` pour un champ de type incompatible ; ajoutés à `kora explain`.
+- `kora fmt` restitue `Nom { champ: valeur }` et `a.b.c = v`.
+- Backend natif : refus explicite (`backend natif`) pour les littéraux et accès/mutation de
+  champs de structures ; cas différentiel `native_rejects_struct_lit`.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.

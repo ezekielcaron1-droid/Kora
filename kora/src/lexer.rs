@@ -41,6 +41,8 @@ pub enum TokenKind {
     RParen,
     LBracket,
     RBracket,
+    LBrace,
+    RBrace,
     Comma,
     Colon,
     Dot,
@@ -204,6 +206,22 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
                     paren_depth = paren_depth.saturating_sub(1);
                     tokens.push(Token {
                         kind: TokenKind::RBracket,
+                        span: Span::new(line_num, col, col + 1),
+                    });
+                }
+                '{' => {
+                    chars.next();
+                    paren_depth += 1;
+                    tokens.push(Token {
+                        kind: TokenKind::LBrace,
+                        span: Span::new(line_num, col, col + 1),
+                    });
+                }
+                '}' => {
+                    chars.next();
+                    paren_depth = paren_depth.saturating_sub(1);
+                    tokens.push(Token {
+                        kind: TokenKind::RBrace,
                         span: Span::new(line_num, col, col + 1),
                     });
                 }

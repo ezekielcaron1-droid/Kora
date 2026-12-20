@@ -6089,6 +6089,12 @@ impl<'a> Codegen<'a> {
                     enum_name
                 ));
             }
+            Expr::StructLit { struct_name, .. } => {
+                return Err(format!(
+                    "littéral de structure `{}` : non supporté par le backend natif (utilisez `kora run`)",
+                    struct_name
+                ));
+            }
             Expr::Field { obj, field, .. } => {
                 if let Expr::Var(name, _) = obj.as_ref() {
                     if field == "len" {
@@ -7441,7 +7447,7 @@ fn matches_particles_simd(body: &[Stmt], var: &str) -> bool {
     let mut saw_y = false;
     for s in body {
         let Stmt::Assign {
-            target: AssignTarget::Field(obj, field),
+            target: AssignTarget::Field(obj, path),
             op: AssignOp::AddAssign,
             value,
             ..
@@ -7449,9 +7455,10 @@ fn matches_particles_simd(body: &[Stmt], var: &str) -> bool {
         else {
             return false;
         };
-        if obj != var {
+        if obj != var || path.len() != 1 {
             return false;
         }
+        let field = &path[0];
         let Expr::Binary { op: BinOp::Mul, lhs, rhs, .. } = value else {
             return false;
         };

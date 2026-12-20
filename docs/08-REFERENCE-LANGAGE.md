@@ -82,6 +82,46 @@ fn main() !io
   programmes fonctionnent en VM (`kora run`). En revanche, `for x in vec` est compilé
   nativement (index + chargement de l'élément ; `vec[u8]` rétréci, `vec[f64]` et `vec[i64]`).
 
+## 5 quater. Structures : littéraux, champs, imbrication
+
+```kora
+type Point
+    x: i64
+    y: i64
+
+type Line
+    a: Point
+    b: Point
+
+fn main() !io
+    let mut p = Point { y: 4, x: 3 }      # l'ordre des champs est libre
+    p.x = 10                               # mutation d'un champ
+    p.y += 5
+    print(p.x + p.y)
+    let mut l = Line { a: Point { x: 1, y: 2 }, b: p }
+    l.a.x = 7                              # champ chaîné
+    print(l.b.y)
+    print(p)                               # Point { x: 10, y: 9 }
+```
+
+- Un **littéral de structure** s'écrit `Nom { champ: valeur, ... }` (séparateurs `,`, retour
+  à la ligne autorisé entre `{` et `}`). Tous les champs déclarés doivent être fournis une
+  fois ; l'ordre est libre.
+- Un champ peut être de type scalaire, `str`, `vec`, `table` ou une autre structure
+  (structures imbriquées). Les valeurs de structure sont **partagées par référence** en VM
+  (`Rc<RefCell>`) : passer `p` à une fonction qui modifie `p.x` modifie le même objet.
+- Lecture `p.x`, affectations `p.x = v`, `p.x += v`, et chaînes `a.b.c = v`, `a.b.c += v`.
+- Affichage : `print(p)` donne `Point { x: 10, y: 9 }`.
+- Erreurs : `E0216` type inconnu dans un littéral, `E0217` champ manquant ou en double,
+  `E0210` champ inexistant (lecture ou écriture), `E0303` type de valeur incompatible,
+  `E0203` mutation d'un champ sur un objet non `mut`.
+- **Backend natif** : les structures autonomes (littéraux, accès/mutation de champs) ne sont
+  pas encore compilées ; le backend refuse par une erreur `backend natif` explicite
+  (`littéral de structure ... utilisez kora run`, `accès au champ ...`) au lieu de produire
+  un binaire faux. Les `table[Nom]` restent couvertes par la section 5 (motif particules).
+- Limites : pas de méthodes sur les structures, pas de `match` sur une structure, pas de
+  comparaison structurelle `==` entre structures.
+
 ## 5 bis. Enums, `match`, `Option` et `Result`
 
 ```kora

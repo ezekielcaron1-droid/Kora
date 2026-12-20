@@ -212,7 +212,7 @@ pub enum Stmt {
 #[derive(Debug, Clone)]
 pub enum AssignTarget {
     Var(String),
-    Field(String, String),
+    Field(String, Vec<String>),
     Index(String, Expr),
 }
 
@@ -259,6 +259,11 @@ pub enum Expr {
         field: String,
         span: Span,
     },
+    StructLit {
+        struct_name: String,
+        fields: Vec<(String, Expr, Span)>,
+        span: Span,
+    },
     Index {
         obj: Box<Expr>,
         index: Box<Expr>,
@@ -295,6 +300,7 @@ impl Expr {
             | Expr::Call { span: s, .. }
             | Expr::EnumCtor { span: s, .. }
             | Expr::Field { span: s, .. }
+            | Expr::StructLit { span: s, .. }
             | Expr::Index { span: s, .. }
             | Expr::Cast { span: s, .. }
             | Expr::TableNew { span: s, .. }
