@@ -353,7 +353,7 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
     }
 }
 
-fn fmt_expr(expr: &Expr) -> String {
+pub fn fmt_expr(expr: &Expr) -> String {
     match expr {
         Expr::Int(v, _) => v.to_string(),
         Expr::Float(v, _) => {

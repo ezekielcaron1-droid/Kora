@@ -911,6 +911,8 @@ kora fmt   <fichier.kora>             Formate en syntaxe canonique (sur stdout)
 kora lsp                              Lance le serveur LSP (JSON-RPC 2.0 sur stdin/stdout)
 kora test  <fichier.kora>             Exécute les fonctions `test_*` en VM (PASS/FAIL,
                                       code 0 si tout passe, 1 sinon)
+kora doc   <fichier.kora> [--html] [-o sortie]
+                                      Documentation Markdown (défaut) ou HTML autonome
 kora run   <fichier.kora>             Exécute via la VM Kora (bytecode pour le sous-ensemble
                                       noyau, sinon interpréteur d'AST)
 kora build <fichier.kora> [--target windows|linux] [-o sortie] [-g|--debug]
@@ -1121,6 +1123,37 @@ fichier n'a pas besoin de `main`.
 - **Tests** : `tests/test_kora_test.py` (stdlib seule, 34 cas) ; exécuté par la CI Windows et
   Linux.
 
+### 13 septies. Documentation générée (`kora doc`)
+
+`kora doc <fichier.kora>` lit l'AST du fichier (sans l'exécuter, sans vérification sémantique
+ni fusion des imports) et imprime sa documentation sur stdout : **Markdown** par défaut,
+**HTML autonome** avec `--html` (une seule page, CSS embarquée, aucune ressource externe),
+ou dans un fichier avec `-o <sortie>`.
+
+- **Docstrings** : les commentaires `#` consécutifs situés juste au-dessus d'une déclaration
+  (`fn`, `type`, `enum`, `const`, `extern "C"`) ; le `#` et un espace sont retirés, les lignes
+  du bloc sont conservées telles quelles. Un commentaire séparé par une ligne vide n'est pas
+  rattaché.
+- **Contenu** : sections `Fonctions`, `Types`, `Enums`, `Constantes`, `Fonctions externes
+  (extern "C")` (les sections vides sont omises). Pour chaque fonction : signature (nom qualifié
+  `math.square` pour une fonction de module, `pub` conservé, paramètres `mut`, type de retour,
+  effets `!io`/`!alloc`/`!mut`/`!ffi`), paramètres (`nom` : `type`), préconditions `requires`
+  réécrites en syntaxe Kora, docstring. Pour un `type` : champs (`nom: type`) ; pour un `enum` :
+  variantes (`Nom(T1, T2)`) ; pour une constante : type et valeur ; pour un `extern "C"` :
+  signature, effets `!ffi` et bibliothèque éventuelle.
+- **HTML** : page unique `<!DOCTYPE html>`, `<meta charset="utf-8">`, `<title>`, sommaire
+  `<nav>` (ancres `#fonctions`, `#types`, `#enums`, `#constantes`, `#externs`), une carte
+  `<article class="item" id="...">` par déclaration (ancre `fn-`, `type-`, `enum-`, `const-`,
+  `extern-` + nom, `.` et `_` remplacés par `-`), CSS embarquée, thème clair/sombre
+  (`prefers-color-scheme`), mise en page adaptée aux petits écrans. Tout texte est échappé
+  (`&amp;`, `&lt;`, `&gt;`, `&quot;`). Aucun JavaScript.
+- **Sortie fichier** : `-o <sortie>` écrit la documentation dans ce fichier et affiche
+  `Documentation Markdown ecrite : <sortie> (N lignes)` (ou `HTML`).
+- **Diagnostics** : erreur de lexer/parseur → sortie 1, aucun fichier écrit ; fichier d'entrée
+  illisible → `Erreur lecture ...` sur stderr, sortie 1 ; écriture impossible → `Erreur
+  ecriture ...`, sortie 1. Le programme n'est jamais exécuté et n'a pas besoin de `main`.
+- **Tests** : `tests/test_kora_doc.py` (stdlib seule, 46 cas) ; CI Windows et Linux.
+
 ## 14. Limites actuelles (V0.5)
 
 - Pas de ramasse-miettes ni de libération des chaînes allouées dynamiquement ; les
@@ -1154,9 +1187,12 @@ fichier n'a pas besoin de `main`.
   (voir § 11.5, § 11.6 et ROADMAP.md).
 - **VM à bytecode** : premier jet couvrant le sous-ensemble noyau de `kora run` (voir
   § 13 quinquies) ; pas de JIT, et repli sur l'interpréteur d'AST hors sous-ensemble.
-- **`kora test`** : pas de filtre par nom, pas de `--watch`, pas de sortie JSON, pas de
-  `kora doc` ni de fichier de configuration `kora.toml` ; les tests s'exécutent uniquement
-  en VM (pas de compilation native des tests).
+- **`kora test`** : pas de filtre par nom, pas de `--watch`, pas de sortie JSON ni de
+  fichier de configuration `kora.toml` ; les tests s'exécutent uniquement en VM (pas de
+  compilation native des tests).
+- **`kora doc`** : documente le seul fichier demandé (imports non fusionnés) ; docstrings
+  limitées aux commentaires `#` juste au-dessus des déclarations (pas de balises, de liens
+  croisés ni de doc des builtins) ; pas de `kora doc --serve` ni de site multi-pages.
 - La feuille de route (modules, Unicode `*W`, SIMD `f64`, `match`…) est dans
   [ROADMAP.md](../ROADMAP.md).
 - Sortie standard uniquement (pas de `stderr` dédié), entrée texte par `input()`.

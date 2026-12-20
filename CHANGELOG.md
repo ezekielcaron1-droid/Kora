@@ -12,7 +12,8 @@ Priorité **langage, outillage et VM à bytecode** : fonctionnalités de langage
 génériques, structures, tuples, slices, modules `mod`/`pub`, closures, `defer`, `const`,
 destructuration, interpolation), **FFI C portable** (`extern "C"`), serveur **LSP**,
 **symboles de debug** (`-g`), **stdlib étendue** (deux lots), une première **VM à bytecode** et un
-exécuteur de tests intégré **`kora test`**.
+exécuteur de tests intégré **`kora test`** et un générateur de documentation
+**`kora doc`**.
 Le reste de la liste (JIT, équivalents natifs, JSON imbriqué, équivalents natifs de la
 stdlib, SIMD, packaging…) est reporté et détaillé dans ROADMAP.md.
 
@@ -313,6 +314,26 @@ stdlib, SIMD, packaging…) est reporté et détaillé dans ROADMAP.md.
 - Un fichier de tests n'a pas besoin de `main` (pas d'avertissement W0001) ; les constantes de
   premier niveau sont visibles dans les `requires` ; les fonctions importées sont disponibles.
 - `tests/test_kora_test.py` (stdlib seule, 34 cas) ; CI Windows et Linux.
+
+### Documentation générée (`kora doc`)
+- `kora doc <fichier.kora>` lit l'AST (sans exécuter le programme, sans vérification sémantique
+  ni fusion des imports) et imprime la documentation sur stdout : **Markdown** par défaut,
+  **HTML autonome** avec `--html` (page unique, CSS embarquée, thème clair/sombre, sommaire
+  `<nav>`, ancres `fn-…`/`type-…`/`enum-…`/`const-…`/`extern-…`, tout texte échappé, aucun
+  JavaScript), ou dans un fichier avec `-o <sortie>` (message `Documentation Markdown ecrite :
+  …` / `HTML`).
+- **Docstrings** : commentaires `#` consécutifs juste au-dessus de la déclaration (`fn`, `type`,
+  `enum`, `const`, `extern "C"`), `#` et un espace retirés ; un commentaire séparé par une ligne
+  vide n'est pas rattaché.
+- **Contenu** : sections `Fonctions`, `Types`, `Enums`, `Constantes`, `Fonctions externes
+  (extern "C")` (sections vides omises) ; signature complète (nom qualifié `math.square`, `pub`,
+  `mut`, type de retour, effets `!io`/`!alloc`/`!mut`/`!ffi`), paramètres, préconditions
+  `requires` réécrites (`fmt::fmt_expr`, rendu `pub`), membres de `type`, variantes d'`enum`,
+  type et valeur de constante, bibliothèque d'un `extern "C"`.
+- `fmt::fmt_expr` rendu public (réutilisé par `kora doc`) ; `load_imports` n'est pas appelé en
+  mode `doc` ; erreur de syntaxe ou fichier illisible → code 1 sans rien écrire ; pas besoin de
+  `main`.
+- `tests/test_kora_doc.py` (stdlib seule, 46 cas) ; CI Windows et Linux.
 
 ### Reporté (ROADMAP.md, prochaines versions)
 - JIT et extension de la VM à bytecode au reste du langage (collections, closures, `match`,

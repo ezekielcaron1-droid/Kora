@@ -189,7 +189,7 @@ un message explicite. Détails : [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENC
 | **Sûreté** | Bornes (y compris pour un `vec` passé en paramètre), division/modulo par zéro, `i64::MIN / -1` enveloppant comme la VM, allocation invalide, profondeur d'appel plafonnée à 10 000 (compteur natif, comme la VM), préconditions `requires` vérifiées à l'exécution : `Kora panic: ...`, code de sortie 101, **mêmes messages en natif et en VM** ; typage vérifié (`E0303`-`E0308`), effets (`E0312`-`E0315`) ; contrat détaillé dans [SECURITY.md](SECURITY.md) |
 | **Mémoire** | Pas de ramasse-miettes : `vec` / `table` libérés en fin de portée ou de bloc `region` (`VirtualFree`), tampon `stdout` de 16 Ko, helpers runtime émis seulement si utilisés |
 | **Natif** | x86-64 PE32+ sans CRT (Windows) et ELF64 sans libc (`--target linux`), allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 et FFI C portable `extern "C"` (cible Windows) ; ELF dynamique (`libc`/`libm`, trampolines ABI) avec `extern "C"` sous Linux |
-| **Outils** | `kora build`, `kora run` (VM à bytecode pour le sous-ensemble noyau, repli sur l'interpréteur d'AST, à parité y compris sur les panics), `kora check`, `kora cost`, `kora ast`, `kora fmt`, **`kora test`** (exécuteur de tests intégré : fonctions `test_*` exécutées en VM, `requires`/panics = échec, sortie `print` capturée), **`kora lsp`** (serveur LSP : diagnostics, survol, complétion, formatage), `kora build -g` (symboles de debug : table COFF pour PE32+, DWARF v4 + `.symtab` pour ELF64), sortie `--json` pour les IA |
+| **Outils** | `kora build`, `kora run` (VM à bytecode pour le sous-ensemble noyau, repli sur l'interpréteur d'AST, à parité y compris sur les panics), `kora check`, `kora cost`, `kora ast`, `kora fmt`, **`kora test`** (exécuteur de tests intégré : fonctions `test_*` exécutées en VM, `requires`/panics = échec, sortie `print` capturée), **`kora doc`** (documentation Markdown ou HTML autonome depuis l'AST : fonctions, types, enums, constantes, externs ; docstrings = commentaires `#`), **`kora lsp`** (serveur LSP : diagnostics, survol, complétion, formatage), `kora build -g` (symboles de debug : table COFF pour PE32+, DWARF v4 + `.symtab` pour ELF64), sortie `--json` pour les IA |
 
 ## Benchmarks
 
@@ -436,6 +436,7 @@ kora ast   <file.kora> [--json]     exporte l'AST en JSON
 kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 kora lsp                            serveur LSP (JSON-RPC 2.0 sur stdin/stdout) pour editeurs
 kora test  <file.kora>              exécute les fonctions test_* en VM (PASS/FAIL par test, code 0 si tout passe)
+kora doc   <file.kora> [--html] [-o sortie]  documentation Markdown ou HTML autonome (docstrings = commentaires # au-dessus des declarations)
 ```
 
 ### Modifier le projet
@@ -501,6 +502,11 @@ kora test  <file.kora>              exécute les fonctions test_* en VM (PASS/FA
   division par zéro, index hors bornes, pile…), la sortie `print` d'un test est masquée s'il
   passe et réaffichée sous le `FAIL` sinon ; `main` n'est pas requis. Pas encore de filtre
   par nom, de `--watch`, de sortie JSON, de `kora doc` ni de `kora.toml`.
+- **Documentation générée (`kora doc`)** : Markdown sur stdout, HTML autonome avec `--html`
+  (page unique, CSS embarquée, thème clair/sombre, sans JavaScript), sortie fichier `-o` ;
+  docstrings = commentaires `#` consécutifs juste au-dessus des déclarations ; sections
+  Fonctions, Types, Enums, Constantes, `extern "C"` ; imports non fusionnés (le fichier
+  seul est documenté) et programme jamais exécuté.
 - **Symboles de debug (`kora build -g` / `--debug`)** : table COFF (PE32+, pas un fichier PDB) ou
   DWARF v4 + `.symtab` (ELF64) avec noms et tailles des fonctions et lignes des statements ;
   pas de variables locales ni de types ; sans `-g`, binaires inchangés. `tests/test_debug.py`

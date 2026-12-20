@@ -88,6 +88,12 @@ jobs:
           python tests/test_kora_test.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Documentation generee (kora doc : Markdown, HTML autonome, -o)
+        shell: pwsh
+        run: |
+          python tests/test_kora_doc.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Benchmarks Grand Slam + stress
         shell: pwsh
         run: |
@@ -129,6 +135,9 @@ jobs:
 
       - name: Executeur de tests integre (kora test)
         run: python3 tests/test_kora_test.py
+
+      - name: Documentation generee (kora doc)
+        run: python3 tests/test_kora_doc.py
 
       - name: Publier le compilateur Linux (artefact telechargeable)
         uses: actions/upload-artifact@v4

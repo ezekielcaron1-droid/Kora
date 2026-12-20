@@ -248,15 +248,18 @@ fn main() {
         }
     };
 
-    let mut visited = std::collections::HashSet::new();
-    let main_key = std::fs::canonicalize(file)
-        .unwrap_or_else(|_| std::path::PathBuf::from(file))
-        .to_string_lossy()
-        .to_string();
-    visited.insert(main_key);
-    if let Err(msg) = load_imports(&mut program, file, &mut visited) {
-        eprintln!("Erreur import: {}", msg);
-        process::exit(1);
+    // `kora doc` documente le seul fichier demande (les imports ne sont pas fusionnes).
+    if cmd != "doc" {
+        let mut visited = std::collections::HashSet::new();
+        let main_key = std::fs::canonicalize(file)
+            .unwrap_or_else(|_| std::path::PathBuf::from(file))
+            .to_string_lossy()
+            .to_string();
+        visited.insert(main_key);
+        if let Err(msg) = load_imports(&mut program, file, &mut visited) {
+            eprintln!("Erreur import: {}", msg);
+            process::exit(1);
+        }
     }
 
     match cmd {
@@ -437,10 +440,494 @@ fn main() {
         "test" => {
             run_tests(&program, file);
         }
+        "doc" => {
+            run_doc(&program, file, &args);
+        }
         _ => {
             print_usage();
             process::exit(1);
         }
+    }
+}
+
+// ============================================================ `kora doc`
+// Documentation generee depuis l'AST : fonctions, types, enums, constantes, extern "C".
+// Les docstrings sont les commentaires `#` consecutifs situes juste au-dessus de la
+// declaration (convention identique a la plupart des langages a indentation).
+
+struct DocParam {
+    name: String,
+    ty: String,
+    is_mut: bool,
+}
+
+struct DocItem {
+    /// Ancre HTML (nom qualifie avec `.` remplace par `-`).
+    id: String,
+    /// Signature affichee, par ex. `pub square(x: i64) -> i64 !io`.
+    signature: String,
+    doc: Vec<String>,
+    params: Vec<DocParam>,
+    preconditions: Vec<String>,
+    effects: String,
+    /// Champs d'une structure (`nom: type`) ou variantes d'un enum (`Nom(T1, T2)`).
+    members: Vec<String>,
+    /// Bibliotheque d'une fonction `extern "C"` (`None` = bibliotheque par defaut).
+    lib: Option<String>,
+}
+
+/// Lignes de commentaires `#` consecutives juste au-dessus de la ligne `decl_line`
+/// (1-based). Le `#` et un espace eventuel sont retires.
+fn doc_comment_lines(src: &str, decl_line: usize) -> Vec<String> {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = decl_line.saturating_sub(1);
+    while i > 0 {
+        i -= 1;
+        let l = lines.get(i).copied().unwrap_or("").trim();
+        if let Some(rest) = l.strip_prefix('#') {
+            out.push(rest.strip_prefix(' ').unwrap_or(rest).trim_end().to_string());
+        } else {
+            break;
+        }
+    }
+    out.reverse();
+    out
+}
+
+fn doc_slug(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+fn doc_effects(effects: &[ast::Effect]) -> String {
+    if effects.is_empty() {
+        "aucun".to_string()
+    } else {
+        effects
+            .iter()
+            .map(|e| format!("!{}", e.as_str()))
+            .collect::<Vec<String>>()
+            .join(" ")
+    }
+}
+
+fn doc_fn_signature(f: &ast::FnDef) -> String {
+    let mut sig = String::new();
+    if f.is_pub {
+        sig.push_str("pub ");
+    }
+    sig.push_str(&f.name);
+    if !f.type_params.is_empty() {
+        sig.push_str(&format!("[{}]", f.type_params.join(", ")));
+    }
+    let ps: Vec<String> = f
+        .params
+        .iter()
+        .map(|p| {
+            format!(
+                "{}{}: {}",
+                if p.is_mut { "mut " } else { "" },
+                p.name,
+                p.ty.to_kora()
+            )
+        })
+        .collect();
+    sig.push_str(&format!("({})", ps.join(", ")));
+    if !matches!(f.ret_ty, ast::Type::Unit) {
+        sig.push_str(&format!(" -> {}", f.ret_ty.to_kora()));
+    }
+    for e in &f.effects {
+        sig.push_str(&format!(" !{}", e.as_str()));
+    }
+    sig
+}
+
+/// Construit le modele documentaire a partir de l'AST et du source.
+fn doc_items(program: &ast::Program, src: &str) -> (Vec<DocItem>, Vec<DocItem>, Vec<DocItem>, Vec<DocItem>, Vec<DocItem>) {
+    let mut fns: Vec<DocItem> = Vec::new();
+    for f in &program.functions {
+        let params: Vec<DocParam> = f
+            .params
+            .iter()
+            .map(|p| DocParam {
+                name: p.name.clone(),
+                ty: p.ty.to_kora(),
+                is_mut: p.is_mut,
+            })
+            .collect();
+        fns.push(DocItem {
+            id: "fn-".to_string() + &doc_slug(&f.name),
+            signature: doc_fn_signature(f),
+            doc: doc_comment_lines(src, f.span.line),
+            params,
+            preconditions: f.requires.iter().map(fmt::fmt_expr).collect(),
+            effects: doc_effects(&f.effects),
+            members: Vec::new(),
+            lib: None,
+        });
+    }
+
+    let mut types: Vec<DocItem> = Vec::new();
+    for s in &program.structs {
+        types.push(DocItem {
+            id: "type-".to_string() + &doc_slug(&s.name),
+            signature: format!("{}{}", if s.is_pub { "pub " } else { "" }, s.name),
+            doc: doc_comment_lines(src, s.span.line),
+            params: Vec::new(),
+            preconditions: Vec::new(),
+            effects: String::new(),
+            members: s
+                .fields
+                .iter()
+                .map(|fd| format!("{}: {}", fd.name, fd.ty.to_kora()))
+                .collect(),
+            lib: None,
+        });
+    }
+
+    let mut enums: Vec<DocItem> = Vec::new();
+    for e in &program.enums {
+        enums.push(DocItem {
+            id: "enum-".to_string() + &doc_slug(&e.name),
+            signature: format!("enum {}", e.name),
+            doc: doc_comment_lines(src, e.span.line),
+            params: Vec::new(),
+            preconditions: Vec::new(),
+            effects: String::new(),
+            members: e
+                .variants
+                .iter()
+                .map(|v| {
+                    if v.fields.is_empty() {
+                        v.name.clone()
+                    } else {
+                        format!(
+                            "{}({})",
+                            v.name,
+                            v.fields.iter().map(|t| t.to_kora()).collect::<Vec<String>>().join(", ")
+                        )
+                    }
+                })
+                .collect(),
+            lib: None,
+        });
+    }
+
+    let mut consts: Vec<DocItem> = Vec::new();
+    for c in &program.consts {
+        let mut sig = format!("const {}", c.name);
+        if let Some(t) = &c.ty {
+            sig.push_str(&format!(": {}", t.to_kora()));
+        }
+        sig.push_str(&format!(" = {}", fmt::fmt_expr(&c.value)));
+        consts.push(DocItem {
+            id: "const-".to_string() + &doc_slug(&c.name),
+            signature: sig,
+            doc: doc_comment_lines(src, c.span.line),
+            params: Vec::new(),
+            preconditions: Vec::new(),
+            effects: String::new(),
+            members: Vec::new(),
+            lib: None,
+        });
+    }
+
+    let mut externs: Vec<DocItem> = Vec::new();
+    for x in &program.externs {
+        let ps: Vec<String> = x
+            .params
+            .iter()
+            .map(|p| format!("{}: {}", p.name, p.ty.to_kora()))
+            .collect();
+        let mut sig = format!("extern \"C\" {}({})", x.name, ps.join(", "));
+        if !matches!(x.ret_ty, ast::Type::Unit) {
+            sig.push_str(&format!(" -> {}", x.ret_ty.to_kora()));
+        }
+        externs.push(DocItem {
+            id: "extern-".to_string() + &doc_slug(&x.name),
+            signature: sig,
+            doc: doc_comment_lines(src, x.span.line),
+            params: Vec::new(),
+            preconditions: Vec::new(),
+            effects: "!ffi".to_string(),
+            members: Vec::new(),
+            lib: x.lib.clone(),
+        });
+    }
+
+    (fns, types, enums, consts, externs)
+}
+
+/// Nom de fichier seul (sans repertoire) pour le titre de la documentation.
+fn doc_title(file: &str) -> String {
+    std::path::Path::new(file)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| file.to_string())
+}
+
+fn doc_markdown(program: &ast::Program, file: &str, src: &str) -> String {
+    let (fns, types, enums, consts, externs) = doc_items(program, src);
+    let mut out = String::new();
+    out.push_str(&format!("# Documentation de `{}`\n\n", doc_title(file)));
+    out.push_str("_Genere par `kora doc` (lecture de l'AST, sans execution)._\n");
+
+    let sections: Vec<(&str, &Vec<DocItem>)> = vec![
+        ("Fonctions", &fns),
+        ("Types", &types),
+        ("Enums", &enums),
+        ("Constantes", &consts),
+        ("Fonctions externes (`extern \"C\"`)", &externs),
+    ];
+    for (title, items) in &sections {
+        if items.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("\n## {}\n", title));
+        for it in items.iter() {
+            out.push_str(&format!("\n### `{}`\n", it.signature));
+            if !it.doc.is_empty() {
+                out.push_str(&format!("\n{}\n", it.doc.join("\n")));
+            }
+            if !it.members.is_empty() {
+                out.push_str("\n- **Membres** :\n");
+                for m in &it.members {
+                    out.push_str(&format!("  - `{}`\n", m));
+                }
+            }
+            if !it.params.is_empty() {
+                out.push_str("\n- **Parametres** :\n");
+                for p in &it.params {
+                    out.push_str(&format!(
+                        "  - `{}` : `{}`{}\n",
+                        p.name,
+                        p.ty,
+                        if p.is_mut { " (`mut`)" } else { "" }
+                    ));
+                }
+            }
+            if !it.effects.is_empty() {
+                if it.effects == "aucun" {
+                    out.push_str("\n- **Effets** : aucun\n");
+                } else {
+                    out.push_str(&format!("\n- **Effets** : `{}`\n", it.effects));
+                }
+            }
+            if !it.preconditions.is_empty() {
+                out.push_str("\n- **Preconditions** :\n");
+                for c in &it.preconditions {
+                    out.push_str(&format!("  - `{}`\n", c));
+                }
+            }
+            if let Some(lib) = &it.lib {
+                out.push_str(&format!("\n- **Bibliotheque** : `{}`\n", lib));
+            }
+        }
+    }
+    out
+}
+
+fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn doc_html_card(it: &DocItem) -> String {
+    let mut h = String::new();
+    h.push_str(&format!(
+        "<article class=\"item\" id=\"{}\">\n<h3><code>{}</code></h3>\n",
+        html_escape(&it.id),
+        html_escape(&it.signature)
+    ));
+    if !it.doc.is_empty() {
+        let mut paras: Vec<String> = Vec::new();
+        let mut cur: Vec<&str> = Vec::new();
+        for l in &it.doc {
+            if l.trim().is_empty() {
+                if !cur.is_empty() {
+                    paras.push(cur.join("\n"));
+                    cur.clear();
+                }
+            } else {
+                cur.push(l.as_str());
+            }
+        }
+        if !cur.is_empty() {
+            paras.push(cur.join("\n"));
+        }
+        for p in paras {
+            h.push_str(&format!("<p class=\"doc\">{}</p>\n", html_escape(&p)));
+        }
+    }
+    if !it.members.is_empty() {
+        h.push_str("<ul class=\"members\">\n");
+        for m in &it.members {
+            h.push_str(&format!("<li><code>{}</code></li>\n", html_escape(m)));
+        }
+        h.push_str("</ul>\n");
+    }
+    if !it.params.is_empty() || !it.preconditions.is_empty() || !it.effects.is_empty() || it.lib.is_some() {
+        h.push_str("<dl class=\"meta\">\n");
+        if !it.params.is_empty() {
+            let ps: Vec<String> = it
+                .params
+                .iter()
+                .map(|p| {
+                    format!(
+                        "<code>{}</code> : <code>{}</code>{}",
+                        html_escape(&p.name),
+                        html_escape(&p.ty),
+                        if p.is_mut { " <span class=\"badge\">mut</span>" } else { "" }
+                    )
+                })
+                .collect();
+            h.push_str(&format!("<dt>Param&egrave;tres</dt><dd>{}</dd>\n", ps.join(", ")));
+        }
+        if !it.effects.is_empty() {
+            let e = if it.effects == "aucun" {
+                "aucun".to_string()
+            } else {
+                format!("<code>{}</code>", html_escape(&it.effects))
+            };
+            h.push_str(&format!("<dt>Effets</dt><dd>{}</dd>\n", e));
+        }
+        if !it.preconditions.is_empty() {
+            let cs: Vec<String> = it
+                .preconditions
+                .iter()
+                .map(|c| format!("<code>{}</code>", html_escape(c)))
+                .collect();
+            h.push_str(&format!("<dt>Pr&eacute;conditions</dt><dd>{}</dd>\n", cs.join(", ")));
+        }
+        if let Some(lib) = &it.lib {
+            h.push_str(&format!("<dt>Biblioth&egrave;que</dt><dd><code>{}</code></dd>\n", html_escape(lib)));
+        }
+        h.push_str("</dl>\n");
+    }
+    h.push_str("</article>\n");
+    h
+}
+
+fn doc_html(program: &ast::Program, file: &str, src: &str) -> String {
+    let (fns, types, enums, consts, externs) = doc_items(program, src);
+    let mut h = String::new();
+    h.push_str("<!DOCTYPE html>\n<html lang=\"fr\">\n<head>\n<meta charset=\"utf-8\">\n");
+    h.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+    h.push_str(&format!("<title>Kora - Documentation de {}</title>\n", html_escape(&doc_title(file))));
+    h.push_str(
+        "<style>\n\
+:root{color-scheme:light dark;--bg:#f7f7f5;--fg:#1d1d1f;--muted:#5f6368;--card:#ffffff;--line:#e2e2df;--accent:#1f5fbf;--code:#f0f0ee}\n\
+@media (prefers-color-scheme:dark){:root{--bg:#17181a;--fg:#e8e8e6;--muted:#9aa0a6;--card:#1f2124;--line:#2f3236;--accent:#7aa7ff;--code:#26292d}}\n\
+*{box-sizing:border-box}\n\
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif}\n\
+header,main{max-width:860px;margin:0 auto;padding:0 18px}\n\
+header{padding-top:28px;padding-bottom:6px}\n\
+h1{font-size:1.5rem;margin:0 0 4px}\n\
+h1 code{font-size:1.1em}\n\
+.meta-line{color:var(--muted);margin:0 0 8px}\n\
+nav{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 4px}\n\
+nav a{color:var(--accent);text-decoration:none;font-size:.92rem}\n\
+nav a:hover{text-decoration:underline}\n\
+h2{font-size:1.15rem;margin:28px 0 10px;padding-bottom:4px;border-bottom:1px solid var(--line)}\n\
+.item{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:10px 0}\n\
+.item h3{font-size:.98rem;margin:0 0 6px;font-weight:600;overflow-wrap:anywhere}\n\
+code{font:.92em ui-monospace,SFMono-Regular,Consolas,\"Liberation Mono\",monospace;background:var(--code);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}\n\
+.item h3 code{background:none;padding:0;font-weight:600}\n\
+.doc{margin:4px 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}\n\
+.members{margin:4px 0 8px;padding-left:18px}\n\
+.members li{margin:2px 0}\n\
+dl.meta{display:grid;grid-template-columns:max-content 1fr;gap:3px 12px;margin:6px 0 0;font-size:.92rem}\n\
+dl.meta dt{color:var(--muted)}\n\
+dl.meta dd{margin:0;overflow-wrap:anywhere}\n\
+.badge{display:inline-block;margin-left:8px;padding:0 6px;border-radius:10px;background:var(--code);color:var(--muted);font-size:.75em;font-weight:600;vertical-align:middle}\n\
+@media (max-width:520px){dl.meta{grid-template-columns:1fr}dl.meta dt{margin-top:4px}}\n\
+</style>\n</head>\n<body>\n",
+    );
+    h.push_str(&format!(
+        "<header>\n<h1>Documentation de <code>{}</code></h1>\n<p class=\"meta-line\">Kora &middot; generee par <code>kora doc</code> : {} fonction(s), {} type(s), {} enum(s), {} constante(s), {} fonction(s) externe(s).</p>\n",
+        html_escape(&doc_title(file)),
+        fns.len(),
+        types.len(),
+        enums.len(),
+        consts.len(),
+        externs.len()
+    ));
+    let sections: Vec<(&str, &str, &Vec<DocItem>)> = vec![
+        ("fonctions", "Fonctions", &fns),
+        ("types", "Types", &types),
+        ("enums", "Enums", &enums),
+        ("constantes", "Constantes", &consts),
+        ("externs", "Fonctions externes (extern \"C\")", &externs),
+    ];
+    let mut nav = String::new();
+    for (sid, title, items) in &sections {
+        if !items.is_empty() {
+            nav.push_str(&format!("<a href=\"#{}\">{}</a>", sid, html_escape(title)));
+        }
+    }
+    if !nav.is_empty() {
+        h.push_str(&format!("<nav>{}</nav>\n", nav));
+    }
+    h.push_str("</header>\n<main>\n");
+    for (sid, title, items) in &sections {
+        if items.is_empty() {
+            continue;
+        }
+        h.push_str(&format!("<section id=\"{}\">\n<h2>{}</h2>\n", sid, html_escape(title)));
+        for it in items.iter() {
+            h.push_str(&doc_html_card(it));
+        }
+        h.push_str("</section>\n");
+    }
+    h.push_str("</main>\n</body>\n</html>\n");
+    h
+}
+
+/// `kora doc <fichier.kora> [--html] [-o sortie]` : documentation Markdown (par defaut) ou
+/// HTML autonome (une seule page, CSS embarquee) sur stdout, ou dans le fichier `-o`.
+fn run_doc(program: &ast::Program, file: &str, args: &[String]) {
+    let src = match fs::read_to_string(file) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Erreur lecture `{}`: {}", file, e);
+            process::exit(1);
+        }
+    };
+    let html = args.iter().any(|a| a == "--html");
+    let out_path: Option<String> = args
+        .iter()
+        .position(|a| a == "-o")
+        .and_then(|i| args.get(i + 1).cloned());
+    let out = if html {
+        doc_html(program, file, &src)
+    } else {
+        doc_markdown(program, file, &src)
+    };
+    match out_path {
+        Some(p) => {
+            if let Err(e) = fs::write(&p, out.as_bytes()) {
+                eprintln!("Erreur ecriture `{}`: {}", p, e);
+                process::exit(1);
+            }
+            println!(
+                "Documentation {} ecrite : {} ({} lignes)",
+                if html { "HTML" } else { "Markdown" },
+                p,
+                out.lines().count()
+            );
+        }
+        None => print!("{}", out),
     }
 }
 
@@ -602,6 +1089,7 @@ fn print_usage() {
     eprintln!("  kora lsp                          Lance le serveur LSP (JSON-RPC sur stdin/stdout)");
     eprintln!("  kora run   <file.kora>            Exécute via la VM Kora");
     eprintln!("  kora test  <file.kora>            Exécute les fonctions `test_*` en VM (PASS/FAIL)");
+    eprintln!("  kora doc   <file.kora> [--html] [-o sortie]  Documentation Markdown ou HTML autonome (docstrings = commentaires `#` au-dessus des déclarations)");
     eprintln!("  kora build <file.kora> -o out.exe Compile en exécutable natif (PE32+ par défaut sur Windows)");
     eprintln!("  kora build <file.kora> --target linux -o out   Compile en exécutable natif Linux x86-64 (ELF64, zéro libc)");
     eprintln!("  kora build <file.kora> --target windows -o out.exe  Force la cible Windows (PE32+, zéro CRT)");
