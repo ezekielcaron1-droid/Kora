@@ -2,6 +2,37 @@
 
 Toutes les évolutions notables de Kora. Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [Non publié] — 0.1.x
+
+### Sécurité et parité VM / natif
+- **VM** : parité stricte avec le natif sur les erreurs d'exécution — index hors bornes
+  (lecture et écriture `vec`), division/modulo par zéro, allocation invalide (`n <= 0` ou
+  `> 268 435 456`) → mêmes messages `Kora panic: ...` et code de sortie **101**.
+- **Pile de la VM** : exécution sur un thread à pile de 64 Mo et profondeur d'appel limitée
+  à 10 000 → `Kora panic: debordement de pile (recursion trop profonde)` au lieu d'un crash.
+- **Backend natif** : garde `n <= 1 → 0` dans la passe Collatz (`bsf` sur 0 indéfini) ;
+  conversions implicites `i64 → f64` des arguments et retours (y compris fonctions inlinées).
+
+### Vérificateur de types
+- Typage réellement appliqué : annotations et affectations (`E0303`), éléments de `vec` et
+  initialisation `vec[T](n, val)` (`E0303`), opérateurs invalides sur `str` (`E0304`), indice
+  ou taille de `vec` non `i64` (`E0305`), type de retour (`E0306`), argument d'appel
+  (`E0307`), tableau non mutable à l'indexation (`E0201`).
+- Seule conversion implicite : `i64 → f32/f64` ; `f64 → i64` exige `as i64`.
+
+### Tests et documentation
+- `tests/security_audit.py` réécrit : parité natif/VM (S1–S9), récursion VM (R1–R2),
+  fuzzing du compilateur (F1–F7) ; code de sortie 1 en cas d'échec.
+- Nouveau `tests/test_typecheck.py` : 21 cas négatifs (code d'erreur exact) et 10 cas
+  positifs exécutés en natif et en VM.
+- `tests/test_batteries.py` : critère de panic VM aligné sur le natif (rc=101 + message).
+- Nouveaux documents `SECURITY.md` (contrat de sûreté) et `ROADMAP.md` ; limites et codes
+  d'erreur mis à jour dans `docs/08-REFERENCE-LANGAGE.md` ; `BENCHMARKS.md` précise les
+  optimisations dédiées à `fib(38)`, `collatz_200k` et `sum_50M`.
+- README : plus de téléchargement-exécution direct (`irm ... | iex`) ; vérification SHA256
+  de l'archive de release recommandée.
+- Release GitHub : notes rédigées (`.github/release-notes/v0.1.0.md`), nom « Kora v0.1.0 ».
+
 ## [0.1.0] — 2026-12-20
 
 Première version publique. Le langage, le compilateur, la VM, le backend natif et les

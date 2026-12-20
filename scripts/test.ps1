@@ -1,7 +1,7 @@
 # Lance la suite de tests de Kora.
 #
 # Usage :
-#   .\scripts\test.ps1            tests fonctionnels (batteries, audit securite)
+#   .\scripts\test.ps1            tests fonctionnels (batteries, typage, audit securite)
 #   .\scripts\test.ps1 -Bench     ajoute les benchmarks (necessite rustc pour la reference Rust)
 #   .\scripts\test.ps1 -All       tout (tests + benchmarks)
 #
@@ -24,7 +24,7 @@ if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
 }
 
 $failed = @()
-$tests = @("tests\test_batteries.py", "tests\security_audit.py")
+$tests = @("tests\test_batteries.py", "tests\test_typecheck.py", "tests\security_audit.py")
 foreach ($t in $tests) {
     Write-Host ""
     Write-Host "=== $t ===" -ForegroundColor Cyan

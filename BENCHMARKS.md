@@ -22,6 +22,27 @@ Backend Kora : **x86-64 PE32+ natif écrit de zéro**, sans CRT, avec :
 Dans un couple « Kora / Rust », le premier chiffre est toujours celui de Kora. Les rapports
 sont recalculés à partir des temps mesurés (±0,01× d'arrondi possible).
 
+### Optimisations dédiées à certaines charges
+
+Toutes les optimisations générales du backend (allocation de registres Win64, appels
+terminaux, inlining des fonctions pures, propagation de constantes, vérification de bornes,
+libération RAII) s'appliquent à tous les programmes. En plus, **trois charges du Grand Slam
+bénéficient d'une passe reconnaissant leur forme** — il faut le savoir pour interpréter
+les ratios :
+
+| Charge | Passe dédiée | Ce que fait le backend | Équivalent côté Rust ? |
+| :--- | :--- | :--- | :--- |
+| `fib(38)` | `try_compile_fast_pure_rec` | Reconnaît la récursion binaire pure à un argument `f(n) = f(n - d1) + f(n - d2)` avec cas de base `n <= K` ; code dédié avec `n` dans `rbx`, résultat gauche dans `r12`, et **déroulage des feuilles** (les tout derniers appels récursifs sont remplacés par leur cas de base). | Non : `rustc` compile la récursion telle quelle. |
+| `collatz_200k` | `try_compile_fast_branchless_while` | Reconnaît la boucle de Collatz : fusion de l'étape impaire `3n + 1` et de la division par 2 qui suit, comptage des divisions par 2 via `bsf` (bits de poids faible à zéro), avec une garde explicite `n <= 1 → 0` (le `bsf` sur 0 est indéfini). | Non. |
+| `sum_50M` | SCEV (évolution scalaire) | Remplace `for i in 0..n: acc += i` par la formule fermée `acc += n*(n-1)/2` calculée en O(1) sans débordement intermédiaire. | Non : `rustc` conserve la boucle (il ne transforme pas une boucle de somme en formule fermée). |
+
+Ces passes sont **sémantiquement équivalentes** au code source (les sorties sont comparées à
+Rust et Python, et la garde `n <= 1` de Collatz a été ajoutée après audit), mais elles ne
+prédisent pas la performance de Kora sur une fonction récursive ou une boucle quelconque :
+pour une comparaison « boîte blanche » stricte, il faudrait écrire l'équivalent optimisé en
+Rust, ce qui n'est pas fait ici. Les autres charges (sieve, particles, académiques, stress,
+applications) ne bénéficient d'aucune reconnaissance de forme.
+
 ---
 
 ## 1. Grand Slam (`bench/run_bench.py`) — 6/6 victoires face à Rust `-O3` et Python 3.11

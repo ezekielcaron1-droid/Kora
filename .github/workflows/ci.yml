@@ -40,6 +40,12 @@ jobs:
           python tests/test_batteries.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Verification de types (cas negatifs + positifs)
+        shell: pwsh
+        run: |
+          python tests/test_typecheck.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Audit securite et fuzzing
         shell: pwsh
         run: |

@@ -290,6 +290,7 @@ struct Codegen<'a> {
     // Current function state
     current_fn_name: String,
     current_fn_params: Vec<String>,
+    current_fn_ret: Type,
     current_fn_body_off: usize,
     inline_depth: usize,
     locals: HashMap<String, (i32, Type)>, // rbp offset (negative), type
@@ -389,6 +390,7 @@ impl<'a> Codegen<'a> {
             str_pool: Vec::new(),
             str_map: HashMap::new(),
             current_fn_name: String::new(),
+            current_fn_ret: Type::I64,
             current_fn_params: Vec::new(),
             current_fn_body_off: 0,
             inline_depth: 0,
@@ -3390,6 +3392,9 @@ impl<'a> Codegen<'a> {
         // r8 = n (rcx), rax = steps (0)
         self.emit(&[0x49, 0x89, 0xC8]);       // mov r8, rcx   (n)
         self.emit(&[0x31, 0xC0]);             // xor eax, eax  (steps = 0)
+        // Guard n <= 1 -> return 0 (le while source ne s'execute pas ; bsf sur 0 est indefini)
+        self.emit(&[0x49, 0x83, 0xF8, 0x01]); // cmp r8, 1
+        let early_done_patch = self.emit_jcc_placeholder(0x8E);
         let loop_off = self.code.len();
         // bsf rcx, r8 (trailing zeros = consecutive even steps)
         self.emit(&[0x49, 0x0F, 0xBC, 0xC8]); // bsf rcx, r8
@@ -3410,6 +3415,7 @@ impl<'a> Codegen<'a> {
         self.patch_rel32(back, loop_off);
         let done_off = self.code.len();
         self.patch_rel32(done_patch, done_off);
+        self.patch_rel32(early_done_patch, done_off);
         self.emit_u8(0xC3);
         true
     }
@@ -3427,6 +3433,7 @@ impl<'a> Codegen<'a> {
 
         self.current_fn_name = f.name.clone();
         self.current_fn_params = f.params.iter().map(|p| p.name.clone()).collect();
+        self.current_fn_ret = f.ret_ty.clone();
         self.inline_depth = 0;
         self.locals.clear();
         self.var_regs.clear();
@@ -4465,6 +4472,14 @@ impl<'a> Codegen<'a> {
                 if self.inline_depth == 0 {
                     if let Some(Expr::Call { name, args, .. }) = value {
                         if name == &self.current_fn_name && args.len() == self.current_fn_params.len() {
+                            let coerced_args;
+                            let args: &[Expr] = match self.fn_defs.get(name) {
+                                Some(f) if self.arg_needs_float_coercion(f, args) => {
+                                    coerced_args = self.coerce_call_args(f, args);
+                                    &coerced_args
+                                }
+                                _ => args.as_slice(),
+                            };
                             // Fast zero-spill TCO for 2-arg self-tail-calls where arg[0] is pure and doesn't reference param[1]
                             if args.len() == 2 && expr_is_pure_leaf(&args[0]) && !expr_clobbers_rdx(&args[0]) {
                                 let p0 = self.current_fn_params[0].clone();
@@ -4513,7 +4528,14 @@ impl<'a> Codegen<'a> {
                     }
                 }
                 if let Some(e) = value {
-                    self.compile_expr(e)?;
+                    // Retour d'un entier depuis une fonction `-> f64` : conversion i64 -> f64.
+                    if self.current_fn_ret.is_float() && !self.infer_expr_type(e).is_float() {
+                        self.compile_expr(e)?;
+                        self.emit(&[0xF2, 0x48, 0x0F, 0x2A, 0xC0]); // cvtsi2sd xmm0, rax
+                        self.emit(&[0x66, 0x48, 0x0F, 0x7E, 0xC0]); // movq rax, xmm0
+                    } else {
+                        self.compile_expr(e)?;
+                    }
                 }
                 let p = self.emit_jmp_placeholder();
                 self.epilogue_patches.push(p);
@@ -5080,6 +5102,15 @@ impl<'a> Codegen<'a> {
                 Ok(())
             }
             Expr::Call { name, args, .. } => {
+                // Conversion implicite i64 -> f64 des arguments vers les paramètres flottants.
+                let coerced_args;
+                let args: &[Expr] = match self.fn_defs.get(name) {
+                    Some(f) if self.arg_needs_float_coercion(f, args) => {
+                        coerced_args = self.coerce_call_args(f, args);
+                        &coerced_args
+                    }
+                    _ => args.as_slice(),
+                };
                 if name == "now_ms" && args.is_empty() {
                     self.emit_call_iat(IMP_GET_TICK_COUNT64);
                     return Ok(());
@@ -5867,6 +5898,36 @@ impl<'a> Codegen<'a> {
 
     /// Evaluates an `f64` (or `i64` promoted to `f64`) expression directly into `xmm(dst)`.
     /// Uses `xmm(dst+1)..xmm5` as register temps to eliminate stack spills and `movq xmm <-> rax`.
+    /// Un argument doit-il être converti vers le type déclaré du paramètre ?
+    /// Seule la conversion implicite `i64 -> f64` existe (élargissement).
+    fn arg_needs_float_coercion(&self, f: &FnDef, args: &[Expr]) -> bool {
+        f.params.len() == args.len()
+            && f.params
+                .iter()
+                .zip(args.iter())
+                .any(|(p, a)| p.ty.is_float() && !self.infer_expr_type(a).is_float())
+    }
+
+    /// Réécrit les arguments d'un appel en insérant `arg as f64` quand le paramètre
+    /// déclaré est flottant et l'argument entier (même règle que la VM).
+    fn coerce_call_args(&self, f: &FnDef, args: &[Expr]) -> Vec<Expr> {
+        f.params
+            .iter()
+            .zip(args.iter())
+            .map(|(p, a)| {
+                if p.ty.is_float() && !self.infer_expr_type(a).is_float() {
+                    Expr::Cast {
+                        expr: Box::new(a.clone()),
+                        ty: p.ty.clone(),
+                        span: a.span(),
+                    }
+                } else {
+                    a.clone()
+                }
+            })
+            .collect()
+    }
+
     fn compile_f64_to_xmm(&mut self, expr: &Expr, dst: u8) -> Result<(), String> {
         match expr {
             Expr::Float(f, _) => {
@@ -6001,7 +6062,28 @@ impl<'a> Codegen<'a> {
                 self.emit_sse2_rr(0xF2, 0x51, dst, dst); // sqrtsd xmm_dst, xmm_dst
                 Ok(())
             }
-            Expr::Call { name, args, .. } if self.try_inline_call_xmm(name, args, dst)? => Ok(()),
+            Expr::Call { name, args, .. } => {
+                // Même conversion implicite i64 -> f64 des arguments que dans `compile_expr`.
+                let coerced;
+                let args: &[Expr] = match self.fn_defs.get(name) {
+                    Some(f) if self.arg_needs_float_coercion(f, args) => {
+                        coerced = self.coerce_call_args(f, args);
+                        &coerced
+                    }
+                    _ => args.as_slice(),
+                };
+                if self.try_inline_call_xmm(name, args, dst)? {
+                    return Ok(());
+                }
+                let is_f = self.infer_expr_type(expr).is_float();
+                self.compile_expr(expr)?;
+                if is_f {
+                    self.emit_movq_xmm_gpr(dst, 0);
+                } else {
+                    self.emit_cvtsi2sd_xmm_gpr(dst, 0);
+                }
+                Ok(())
+            }
             _ => {
                 let is_f = self.infer_expr_type(expr).is_float();
                 self.compile_expr(expr)?;
@@ -6360,6 +6442,11 @@ impl<'a> Codegen<'a> {
             if idx == last_idx {
                 if let Stmt::Return { value: Some(e), .. } = s {
                     self.compile_expr(e)?;
+                    // Retour d'un entier depuis une fonction inlinée `-> f64`.
+                    if f.ret_ty.is_float() && !self.infer_expr_type(e).is_float() {
+                        self.emit(&[0xF2, 0x48, 0x0F, 0x2A, 0xC0]); // cvtsi2sd xmm0, rax
+                        self.emit(&[0x66, 0x48, 0x0F, 0x7E, 0xC0]); // movq rax, xmm0
+                    }
                     continue;
                 }
             }

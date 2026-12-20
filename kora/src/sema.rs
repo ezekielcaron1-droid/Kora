@@ -94,6 +94,31 @@ struct FnSig {
     effects: HashSet<Effect>,
 }
 
+/// Un type attendu accepte-t-il une valeur du type fourni ?
+/// Les types `?` (inconnus) sont toujours compatibles. Seul l'élargissement
+/// numérique implicite `i64 -> f32/f64` (et `f32 <-> f64`) est accepté, sur les
+/// deux backends ; `f64 -> i64` exige un cast explicite `... as i64`.
+fn type_compatible(expected: &Type, actual: &Type) -> bool {
+    if matches!(expected, Type::Unknown) || matches!(actual, Type::Unknown) {
+        return true;
+    }
+    if expected == actual {
+        return true;
+    }
+    expected.is_float() && actual.is_numeric()
+}
+
+/// Type produit par une opération arithmétique entre deux types numériques.
+fn arith_result(lt: &Type, rt: &Type) -> Type {
+    if *lt == Type::F64 || *rt == Type::F64 {
+        Type::F64
+    } else if *lt == Type::F32 || *rt == Type::F32 {
+        Type::F32
+    } else {
+        lt.clone()
+    }
+}
+
 pub fn check(program: &Program) -> CheckReport {
     let mut diagnostics = Vec::new();
     let mut stats = CostStats {
@@ -539,6 +564,7 @@ pub fn check(program: &Program) -> CheckReport {
             declared: &declared,
             structs: &structs,
             fns: &fns,
+            ret_ty: &f.ret_ty,
             diagnostics: &mut diagnostics,
             stats: &mut stats,
             loop_depth: 0,
@@ -559,6 +585,7 @@ struct FnCtx<'a> {
     declared: &'a HashSet<Effect>,
     structs: &'a HashMap<String, &'a StructDef>,
     fns: &'a HashMap<String, FnSig>,
+    ret_ty: &'a Type,
     diagnostics: &'a mut Vec<Diagnostic>,
     stats: &'a mut CostStats,
     loop_depth: usize,
@@ -600,6 +627,27 @@ impl<'a> FnCtx<'a> {
                 span,
             } => {
                 let inferred = self.check_expr(value, env);
+                if let Some(t) = ty {
+                    if !type_compatible(t, &inferred) {
+                        self.diagnostics.push(Diagnostic {
+                            code: "E0303",
+                            severity: "error",
+                            span: *span,
+                            message: format!(
+                                "Type incompatible pour `{}` : annoté `{}`, la valeur est de type `{}`",
+                                name,
+                                t.to_kora(),
+                                inferred.to_kora()
+                            ),
+                            hint: Some(format!(
+                                "Convertissez la valeur explicitement (ex. `... as {}`) ou changez l'annotation.",
+                                t.to_kora()
+                            )),
+                            patch_line: None,
+                            patch_with: None,
+                        });
+                    }
+                }
                 let final_ty = match ty {
                     Some(t) => t.clone(),
                     None => inferred,
@@ -624,10 +672,10 @@ impl<'a> FnCtx<'a> {
                 span,
                 ..
             } => {
-                let _ = self.check_expr(value, env);
+                let value_ty = self.check_expr(value, env);
                 match target {
                     AssignTarget::Var(name) => match env.get(name) {
-                        Some((_, is_mut)) => {
+                        Some((var_ty, is_mut)) => {
                             if !*is_mut {
                                 self.diagnostics.push(Diagnostic {
                                     code: "E0201",
@@ -635,6 +683,22 @@ impl<'a> FnCtx<'a> {
                                     span: *span,
                                     message: format!("La variable `{}` n'est pas mutable", name),
                                     hint: Some(format!("Déclarez `let mut {}` pour autoriser la modification.", name)),
+                                    patch_line: None,
+                                    patch_with: None,
+                                });
+                            }
+                            if !type_compatible(var_ty, &value_ty) {
+                                self.diagnostics.push(Diagnostic {
+                                    code: "E0303",
+                                    severity: "error",
+                                    span: *span,
+                                    message: format!(
+                                        "Affectation incompatible à `{}` : la variable est de type `{}`, la valeur est de type `{}`",
+                                        name,
+                                        var_ty.to_kora(),
+                                        value_ty.to_kora()
+                                    ),
+                                    hint: Some("Convertissez la valeur explicitement avant de l'affecter.".to_string()),
                                     patch_line: None,
                                     patch_with: None,
                                 });
@@ -668,17 +732,64 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                     AssignTarget::Index(arr, idx) => {
-                        let _ = self.check_expr(idx, env);
-                        if !env.contains_key(arr) {
+                        let idx_ty = self.check_expr(idx, env);
+                        if idx_ty != Type::I64 && idx_ty != Type::Unknown {
                             self.diagnostics.push(Diagnostic {
-                                code: "E0202",
+                                code: "E0305",
                                 severity: "error",
-                                span: *span,
-                                message: format!("Tableau inconnu `{}`", arr),
-                                hint: None,
+                                span: idx.span(),
+                                message: format!(
+                                    "L'index d'un tableau doit être de type `i64`, trouvé `{}`",
+                                    idx_ty.to_kora()
+                                ),
+                                hint: Some("Utilisez un indice entier (`i64`).".to_string()),
                                 patch_line: None,
                                 patch_with: None,
                             });
+                        }
+                        match env.get(arr) {
+                            None => {
+                                self.diagnostics.push(Diagnostic {
+                                    code: "E0202",
+                                    severity: "error",
+                                    span: *span,
+                                    message: format!("Tableau inconnu `{}`", arr),
+                                    hint: None,
+                                    patch_line: None,
+                                    patch_with: None,
+                                });
+                            }
+                            Some((arr_ty, is_mut)) => {
+                                if !*is_mut {
+                                    self.diagnostics.push(Diagnostic {
+                                        code: "E0201",
+                                        severity: "error",
+                                        span: *span,
+                                        message: format!("Le tableau `{}` n'est pas mutable", arr),
+                                        hint: Some(format!("Déclarez `let mut {}` pour modifier ses éléments.", arr)),
+                                        patch_line: None,
+                                        patch_with: None,
+                                    });
+                                }
+                                if let Type::Array(inner) = arr_ty {
+                                    if !type_compatible(inner, &value_ty) {
+                                        self.diagnostics.push(Diagnostic {
+                                            code: "E0303",
+                                            severity: "error",
+                                            span: *span,
+                                            message: format!(
+                                                "Élément de `{}` incompatible : type attendu `{}`, valeur de type `{}`",
+                                                arr,
+                                                inner.to_kora(),
+                                                value_ty.to_kora()
+                                            ),
+                                            hint: Some("Convertissez la valeur explicitement.".to_string()),
+                                            patch_line: None,
+                                            patch_with: None,
+                                        });
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -765,9 +876,44 @@ impl<'a> FnCtx<'a> {
                 }
                 self.in_region = prev;
             }
-            Stmt::Return { value, .. } => {
-                if let Some(v) = value {
-                    let _ = self.check_expr(v, env);
+            Stmt::Return { value, span } => {
+                match value {
+                    Some(v) => {
+                        let vt = self.check_expr(v, env);
+                        if !type_compatible(self.ret_ty, &vt) {
+                            self.diagnostics.push(Diagnostic {
+                                code: "E0306",
+                                severity: "error",
+                                span: *span,
+                                message: format!(
+                                    "Type de retour incompatible dans `{}` : attendu `{}`, trouvé `{}`",
+                                    self.fn_name,
+                                    self.ret_ty.to_kora(),
+                                    vt.to_kora()
+                                ),
+                                hint: Some("Retournez une valeur du type déclaré par `->`.".to_string()),
+                                patch_line: None,
+                                patch_with: None,
+                            });
+                        }
+                    }
+                    None => {
+                        if !matches!(self.ret_ty, Type::Unit | Type::Unknown) {
+                            self.diagnostics.push(Diagnostic {
+                                code: "E0306",
+                                severity: "error",
+                                span: *span,
+                                message: format!(
+                                    "`return` sans valeur dans `{}` qui retourne `{}`",
+                                    self.fn_name,
+                                    self.ret_ty.to_kora()
+                                ),
+                                hint: Some(format!("Retournez une valeur de type `{}`.", self.ret_ty.to_kora())),
+                                patch_line: None,
+                                patch_with: None,
+                            });
+                        }
+                    }
                 }
             }
             Stmt::Expr { expr, .. } => {
@@ -805,9 +951,29 @@ impl<'a> FnCtx<'a> {
                     UnOp::Neg => t,
                 }
             }
-            Expr::Binary { op, lhs, rhs, .. } => {
+            Expr::Binary { op, lhs, rhs, span } => {
                 let lt = self.check_expr(lhs, env);
                 let rt = self.check_expr(rhs, env);
+                let str_side = |t: &Type| *t == Type::Str;
+                let bad_str_op = |this: &mut Self, what: &str| {
+                    this.diagnostics.push(Diagnostic {
+                        code: "E0304",
+                        severity: "error",
+                        span: *span,
+                        message: format!(
+                            "Opérateur `{}` incompatible entre `{}` et `{}`",
+                            what,
+                            lt.to_kora(),
+                            rt.to_kora()
+                        ),
+                        hint: Some(
+                            "Concaténez deux `str` avec `+` ; pour afficher un nombre, convertissez-le avec `int_to_str(...)`."
+                                .to_string(),
+                        ),
+                        patch_line: None,
+                        patch_with: None,
+                    });
+                };
                 match op {
                     BinOp::Eq
                     | BinOp::Ne
@@ -817,30 +983,60 @@ impl<'a> FnCtx<'a> {
                     | BinOp::Ge
                     | BinOp::And
                     | BinOp::Or => Type::Bool,
-                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => Type::I64,
-                    BinOp::Add | BinOp::Mul
-                        if lt == Type::Str || rt == Type::Str =>
-                    {
-                        Type::Str
-                    }
-                    _ => {
-                        if lt == Type::F64 || rt == Type::F64 {
-                            Type::F64
-                        } else if lt == Type::F32 || rt == Type::F32 {
-                            Type::F32
+                    BinOp::Add => {
+                        if str_side(&lt) || str_side(&rt) {
+                            if (str_side(&lt) && !str_side(&rt) && rt != Type::Unknown)
+                                || (str_side(&rt) && !str_side(&lt) && lt != Type::Unknown)
+                            {
+                                bad_str_op(self, "+");
+                            }
+                            Type::Str
                         } else {
-                            lt
+                            arith_result(&lt, &rt)
+                        }
+                    }
+                    BinOp::Mul => {
+                        if str_side(&lt) || str_side(&rt) {
+                            let other = if str_side(&lt) { &rt } else { &lt };
+                            if !matches!(other, Type::I64 | Type::Unknown) {
+                                bad_str_op(self, "*");
+                            }
+                            Type::Str
+                        } else {
+                            arith_result(&lt, &rt)
+                        }
+                    }
+                    BinOp::Sub | BinOp::Div | BinOp::Mod => {
+                        if str_side(&lt) || str_side(&rt) {
+                            bad_str_op(self, match op {
+                                BinOp::Sub => "-",
+                                BinOp::Div => "/",
+                                _ => "%",
+                            });
+                            Type::Unknown
+                        } else {
+                            arith_result(&lt, &rt)
+                        }
+                    }
+                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
+                        if str_side(&lt) || str_side(&rt) {
+                            bad_str_op(self, "opérateur bit à bit");
+                            Type::Unknown
+                        } else {
+                            Type::I64
                         }
                     }
                 }
             }
             Expr::Call { name, args, span } => {
+                let mut arg_tys = Vec::with_capacity(args.len());
                 for a in args {
-                    let _ = self.check_expr(a, env);
+                    arg_tys.push(self.check_expr(a, env));
                 }
                 match self.fns.get(name) {
                     Some(sig) => {
-                        if name != "print" && name != "win" && sig.params.len() != args.len() {
+                        let variadic = name == "print" || name == "win";
+                        if !variadic && sig.params.len() != args.len() {
                             self.diagnostics.push(Diagnostic {
                                 code: "E0301",
                                 severity: "error",
@@ -855,6 +1051,33 @@ impl<'a> FnCtx<'a> {
                                 patch_line: None,
                                 patch_with: None,
                             });
+                        }
+                        if !variadic && sig.params.len() == args.len() {
+                            for (i, ((pname, pty, _), aty)) in
+                                sig.params.iter().zip(arg_tys.iter()).enumerate()
+                            {
+                                if !type_compatible(pty, aty) {
+                                    self.diagnostics.push(Diagnostic {
+                                        code: "E0307",
+                                        severity: "error",
+                                        span: *span,
+                                        message: format!(
+                                            "Argument {} (`{}`) de `{}` : type attendu `{}`, trouvé `{}`",
+                                            i + 1,
+                                            pname,
+                                            name,
+                                            pty.to_kora(),
+                                            aty.to_kora()
+                                        ),
+                                        hint: Some(
+                                            "Convertissez la valeur ou changez la signature de la fonction."
+                                                .to_string(),
+                                        ),
+                                        patch_line: None,
+                                        patch_with: None,
+                                    });
+                                }
+                            }
                         }
                         if sig.effects.contains(&Effect::Io) {
                             self.require_effect(
@@ -912,7 +1135,21 @@ impl<'a> FnCtx<'a> {
             }
             Expr::Index { obj, index, .. } => {
                 let ot = self.check_expr(obj, env);
-                let _ = self.check_expr(index, env);
+                let it = self.check_expr(index, env);
+                if it != Type::I64 && it != Type::Unknown {
+                    self.diagnostics.push(Diagnostic {
+                        code: "E0305",
+                        severity: "error",
+                        span: index.span(),
+                        message: format!(
+                            "L'index d'un tableau doit être de type `i64`, trouvé `{}`",
+                            it.to_kora()
+                        ),
+                        hint: Some("Utilisez un indice entier (`i64`).".to_string()),
+                        patch_line: None,
+                        patch_with: None,
+                    });
+                }
                 match ot {
                     Type::Array(inner) => *inner,
                     _ => Type::Unknown,
@@ -947,8 +1184,37 @@ impl<'a> FnCtx<'a> {
                 init,
                 ..
             } => {
-                let _ = self.check_expr(count, env);
-                let _ = self.check_expr(init, env);
+                let ct = self.check_expr(count, env);
+                let it = self.check_expr(init, env);
+                if ct != Type::I64 && ct != Type::Unknown {
+                    self.diagnostics.push(Diagnostic {
+                        code: "E0305",
+                        severity: "error",
+                        span: count.span(),
+                        message: format!(
+                            "La taille d'un `vec` doit être de type `i64`, trouvé `{}`",
+                            ct.to_kora()
+                        ),
+                        hint: Some("Passez un entier (`i64`) comme nombre d'éléments.".to_string()),
+                        patch_line: None,
+                        patch_with: None,
+                    });
+                }
+                if !type_compatible(elem_ty, &it) {
+                    self.diagnostics.push(Diagnostic {
+                        code: "E0303",
+                        severity: "error",
+                        span: init.span(),
+                        message: format!(
+                            "`vec[{}]` initialisé avec une valeur de type `{}`",
+                            elem_ty.to_kora(),
+                            it.to_kora()
+                        ),
+                        hint: Some("Changez le type du `vec` ou la valeur d'initialisation.".to_string()),
+                        patch_line: None,
+                        patch_with: None,
+                    });
+                }
                 Type::Array(Box::new(elem_ty.clone()))
             }
         }

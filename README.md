@@ -31,12 +31,12 @@ Aucune installation, aucun runtime : un `.exe` Windows x86-64 et c'est tout.
 | Ce que vous voulez | Comment |
 | :--- | :--- |
 | **Le compilateur** | [bin/kora.exe](https://github.com/ezekielcaron1-droid/Kora/raw/main/bin/kora.exe) (~840 Ko, Windows x86-64) — ou en PowerShell : `irm https://github.com/ezekielcaron1-droid/Kora/raw/main/bin/kora.exe -OutFile kora.exe` |
-| **Tout le dépôt en un zip** | [Kora-main.zip](https://github.com/ezekielcaron1-droid/Kora/archive/refs/heads/main.zip) |
-| **Téléchargement + extraction en une ligne** | `irm https://raw.githubusercontent.com/ezekielcaron1-droid/Kora/main/scripts/download.ps1 \| iex` (crée `.\Kora-main\`) |
+| **Tout le dépôt en un zip** | [Kora-main.zip](https://github.com/ezekielcaron1-droid/Kora/archive/refs/heads/main.zip) — ou `.\scripts\download.ps1` après avoir récupéré le dépôt (télécharge et extrait dans `.\Kora-main\`) |
 | **Archive de distribution** | `release/Kora-v0.1.0-win64.zip` (+ `.sha256`), générée par `.\scripts\package.ps1` et jointe aux [releases](../../releases) |
 | **Binaires compilés par la CI** | Onglet **Actions** → dernier run → artefact `Kora-win64` |
 
 > Astuce : une fois `kora.exe` téléchargé, `.\kora.exe build mon_prog.kora -o mon_prog.exe` produit un exécutable natif autonome.
+> Vérifiez l'archive de release avec le fichier `.sha256` joint : `Get-FileHash .\Kora-v0.1.0-win64.zip -Algorithm SHA256`.
 
 ## Démarrage express
 
@@ -143,10 +143,10 @@ La liste complète est dans [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LAN
 | **Opérateurs** | Arithmétique, comparaisons, `and` / `or` / `not`, bit à bit `& \| ^ << >>`, `+= -= *= /=`, littéraux décimaux / `0x` / `0b` / `0o` / scientifiques |
 | **Chaînes** | `+`, `*`, comparaisons, `\n \r \t \0 \" \\`, 11 builtins (`str_find`, `str_starts_with`, `str_ends_with`, `str_cmp`, `str_upper`, `str_lower`, `str_trim`, `str_repeat`, `str_char`, `str_code`, `str_from_code`) |
 | **Builtins** | `print`, `len`, `min`, `max`, `abs`, math (`sqrt`, `sin`, `cos`, `exp`, `ln`, `pow`…), `vec[T](n, val)` |
-| **Sûreté** | Vérification des bornes à l'exécution, division/modulo par zéro, allocation invalide → message clair, code de sortie 101 |
+| **Sûreté** | Bornes, division/modulo par zéro, allocation invalide, pile VM → `Kora panic: ...`, code de sortie 101, **mêmes messages en natif et en VM** ; typage vérifié (`E0303`–`E0307`), effets (`E0312`–`E0314`) ; contrat détaillé dans [SECURITY.md](SECURITY.md) |
 | **Mémoire** | Pas de ramasse-miettes : `vec` / `table` libérés en fin de portée (`VirtualFree`), tampon `stdout` de 16 Ko, helpers runtime émis seulement si utilisés |
 | **Natif** | x86-64 PE32+ sans CRT, allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 |
-| **Outils** | `kora build`, `kora run` (VM à parité), `kora check`, `kora cost`, `kora ast`, `kora fmt`, sortie `--json` pour les IA |
+| **Outils** | `kora build`, `kora run` (VM à parité, y compris sur les panics), `kora check`, `kora cost`, `kora ast`, `kora fmt`, sortie `--json` pour les IA |
 
 ## Benchmarks
 
@@ -298,7 +298,7 @@ l'application complète : Kora y est 1,35× plus lent que Rust, mais avec 28 % d
 
 ```text
 Kora/
-├── README.md, LICENSE (MIT), CHANGELOG.md, CONTRIBUTING.md, BENCHMARKS.md
+├── README.md, LICENSE (MIT), CHANGELOG.md, CONTRIBUTING.md, BENCHMARKS.md, SECURITY.md, ROADMAP.md
 ├── build.bat, test.bat              # raccourcis Windows (build / tests)
 ├── bin/                             # binaire prêt à l'emploi (kora.exe)
 ├── kora/                            # compilateur écrit en Rust (0 dépendance)
@@ -312,7 +312,8 @@ Kora/
 │                                    #   batteries, Win32 FFI, référence du langage
 ├── tests/
 │   ├── test_batteries.py            # 11 programmes natif + VM comparés à Python, panics
-│   └── security_audit.py            # 16 cas : attaques mémoire, contournement d'effet, entrées malformées
+│   ├── test_typecheck.py            # 31 cas : 21 rejets attendus, 10 positifs natif + VM
+│   └── security_audit.py            # parité natif/VM S1–S9, récursion VM R1–R2, fuzzing F1–F7
 ├── bench/
 │   ├── run_bench.py                 # Grand Slam (Kora / Rust / Python)
 │   ├── run_academic_bench.py        # CLBG / SciMark
@@ -323,7 +324,7 @@ Kora/
 │   └── stress/, real_coding/, *.kora, *.rs, *.py
 ├── scripts/
 │   ├── build.ps1                    # cargo build + copie vers bin\kora.exe
-│   ├── test.ps1                     # tests (-Bench, -All pour les benchmarks)
+│   ├── test.ps1                     # batteries + typage + audit sécurité (-Bench, -All pour les benchmarks)
 │   ├── package.ps1                  # release\Kora-v0.1.0-win64.zip + .sha256
 │   └── download.ps1                 # télécharge et extrait le dépôt
 ├── release/                         # archive générée (non versionnée)
@@ -340,7 +341,7 @@ compilateur C. Sans Rust, `bin\kora.exe` fonctionne immédiatement.
 
 ```powershell
 .\build.bat          # cargo build --release + copie vers bin\kora.exe
-.\test.bat           # batteries + audit sécurité
+.\test.bat           # batteries + typage + audit sécurité
 .\test.bat -Bench    # ajoute les 6 suites de benchmarks (nécessite rustc)
 .\scripts\package.ps1   # fabrique release\Kora-v0.1.0-win64.zip (+ SHA256)
 ```
@@ -357,7 +358,8 @@ Les tests et benchmarks cherchent le compilateur dans `kora\target\release\kora.
 
 ```powershell
 python tests\test_batteries.py        # 11/11 attendu
-python tests\security_audit.py        # 16 cas, rc=0 attendu
+python tests\test_typecheck.py        # 31/31 attendu (21 rejets + 10 positifs)
+python tests\security_audit.py        # parité natif/VM + fuzzing, rc=0 attendu
 python bench\run_bench.py             # 6 benchmarks comparés à Rust et Python
 ```
 
@@ -393,19 +395,26 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 | [docs/02-ARCHITECTURE-TECHNIQUE.md](docs/02-ARCHITECTURE-TECHNIQUE.md) | Pipeline du compilateur, backend x86-64/PE32+, VM |
 | [docs/06-BATTERIES-INCLUSES.md](docs/06-BATTERIES-INCLUSES.md) | Bibliothèques intégrées et parité natif/VM |
 | [docs/01-VISION-ET-OBJECTIFS.md](docs/01-VISION-ET-OBJECTIFS.md) · [03-DESIGN-SYNTAXE-ET-IA.md](docs/03-DESIGN-SYNTAXE-ET-IA.md) · [04-PLAN-ET-ROADMAP.md](docs/04-PLAN-ET-ROADMAP.md) · [05-DECISIONS-ET-QUESTIONS.md](docs/05-DECISIONS-ET-QUESTIONS.md) | Vision, design, roadmap et décisions (certaines propositions de la Phase 0 ne sont pas encore implémentées — la référence à jour est le doc 08) |
+| [SECURITY.md](SECURITY.md) | Ce qui est garanti à l'exécution (natif et VM), ce qui ne l'est pas, comment signaler un problème |
+| [ROADMAP.md](ROADMAP.md) | Feuille de route : fait, priorités 1 à 3, ce qui n'est pas prévu |
 | [BENCHMARKS.md](BENCHMARKS.md) | Résultats consolidés, méthodologie, historique des passes |
-| [CHANGELOG.md](CHANGELOG.md) | Nouveautés de la v0.1.0 |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Mise en route, style, recettes pour ajouter builtins / fonctions Win32 |
+| [CHANGELOG.md](CHANGELOG.md) | Nouveautés de la v0.1.0 et de la version en cours |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Mise en route, style, recettes pour ajouter builtins / fonctions Win32, publier une version |
 
 ## Limites connues (v0.1.0)
 
 - **Windows x86-64 uniquement** (PE32+, API Win32 `*A` ANSI).
 - `kora run` (VM) ne peut pas exécuter les applications fenêtrées : utiliser `kora build`.
-- `requires` est parsé mais pas encore vérifié ; `region` ne change pas encore l'allocation.
+- `requires` est analysé mais pas encore vérifié ; `region` ne change pas encore l'allocation.
 - Pas de modules/imports, pas de génériques, pas de closures, pas de `f64` vectorisé (SIMD).
 - Chaînes et entrées en **ANSI** : les caractères hors page de code ANSI ne sont pas gérés
   (pas encore d'API Win32 Unicode `*W`).
 - Le compilateur n'est pas encore auto-hébergé (il est écrit en Rust).
+- **Débordement `i64`** enveloppant, sans contrôle ; `i64::MIN / -1` plante le binaire natif
+  (la VM enveloppe). Un `vec` passé en paramètre n'est pas borné côté natif. Les chaînes ne
+  sont jamais libérées. Détail complet et garanties : [SECURITY.md](SECURITY.md).
+- Les benchmarks `fib`, `collatz` et `sum_50M` bénéficient d'optimisations dédiées du
+  backend, décrites dans [BENCHMARKS.md](BENCHMARKS.md#optimisations-dédiées-à-certaines-charges).
 
 ## Feuille de route
 
@@ -413,6 +422,8 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 - SIMD / vectorisation des boucles signalées par `kora cost`.
 - API Win32 Unicode (`*W`) en plus des versions ANSI `*A`.
 - Support d'autres cibles (Linux ELF) et auto-hébergement à terme.
+
+Le détail (fait / priorité 1 à 3 / hors périmètre) est dans [ROADMAP.md](ROADMAP.md).
 
 ## Licence
 

@@ -33,7 +33,10 @@ fn main() !io
 | Table SoA | `table[NomType]` | `table[Particle](n)` : colonnes contiguës par champ ; `t[i].champ`, `t.len`, `for p in t` |
 | Structure | `type Nom` | champs typés, voir §5 |
 
-Conversion : `expr as Type` (ex. `n as f64`, `step as f64`).
+Conversion : `expr as Type` (ex. `n as f64`, `step as f64`). Seule conversion **implicite** :
+l'élargissement `i64 → f32/f64` (dans une variable annotée, une affectation, un argument, un
+retour ou une initialisation de `vec[f64]`), avec le même résultat en natif et en VM.
+`f64 → i64` exige toujours un cast explicite `... as i64` (sinon `E0303`/`E0307`).
 
 ## 4. Déclarations et variables
 
@@ -226,18 +229,41 @@ Les chaînes allouées dynamiquement (concaténation, `str_*`…) ne sont **jama
 | `fn_addr("nom")` | `str → i64` | — | adresse d'une fonction Kora (callbacks) |
 | `ptr_str(ptr)` | `i64 → str` | — | retype un pointeur en `str` |
 
-## 12. Sécurité à l'exécution (natif)
+## 12. Sécurité à l'exécution (natif **et** VM, parité garantie)
+
+Chaque situation produit le **même message** et le **même code de sortie** sur `kora build`
+et sur `kora run` (vérifié par `tests/security_audit.py`) :
 
 | Situation | Comportement |
 | :--- | :--- |
-| Index hors bornes sur `vec`/`table`/`str_char`/`str_code` | `Kora panic: index hors bornes`, sortie **101** |
-| Division ou modulo par zéro | `Kora panic: division par zéro`, sortie **101** |
-| Allocation invalide (`vec`/`table` de taille ≤ 0 ou > 268 435 456) | `Kora panic: allocation impossible`, sortie **101** |
-| Effet manquant | erreur de compilation `E0312` |
-| Appel inconnu / arité incorrecte | erreurs `E0302` / `E0301` |
+| Index hors bornes sur `vec` (lecture **et** écriture) ou `str_char`/`str_code` | `Kora panic: index hors bornes`, sortie **101** |
+| Division ou modulo par zéro | `Kora panic: division par zero`, sortie **101** |
+| Allocation invalide (`vec`/`table` de taille ≤ 0 ou > 268 435 456) | `Kora panic: allocation invalide`, sortie **101** |
+| Récursion VM au-delà de 10 000 appels | `Kora panic: debordement de pile (recursion trop profonde)`, sortie **101** |
 
-Le tampon `stdout` est vidé avant toute panic. Limite connue : un `vec` reçu en paramètre
-est passé par pointeur nu sans longueur → pas de vérification de bornes dans ce cas.
+Le tampon `stdout` est vidé avant toute panic. Le contrat complet (ce qui est garanti et ce
+qui ne l'est pas : débordement `i64` enveloppant, `i64::MIN / -1`, `vec` en paramètre, FFI)
+est dans [SECURITY.md](../SECURITY.md).
+
+## 12 bis. Codes d'erreur du vérificateur (`kora check`)
+
+| Code | Signification |
+| :--- | :--- |
+| `E0101` / `E0102` | type déjà défini / fonction déjà définie (doublon) |
+| `E0201` / `E0203` | affectation à une variable, un élément de tableau ou un objet non mutable (ajoutez `mut`) |
+| `E0202` | tableau inconnu |
+| `E0210` / `E0211` | champ inexistant sur le type / type inconnu dans `table[T]` |
+| `E03xx` | voir ci-dessous (typage, appels, effets) |
+| `E0301` / `E0302` | nombre d'arguments incorrect / fonction inconnue |
+| `E0303` | type incompatible : annotation `let`, affectation, élément de `vec`, initialisation `vec[T](n, val)` |
+| `E0304` | opérateur invalide avec `str` (`5 + "a"`, `"a" - "b"`, `"a" * "b"`, `"a" & 1`…) ; autorisés : `str + str`, `str * i64`, comparaisons |
+| `E0305` | indice de tableau ou taille de `vec` non `i64` (`a["x"]`, `a[1.5]`) |
+| `E0306` | type de retour incompatible, ou `return` sans valeur dans une fonction `-> T` |
+| `E0307` | argument de type incompatible avec le paramètre déclaré |
+| `E0312` / `E0313` / `E0314` | effet `!io` / `!alloc` / `!mut` manquant dans la signature |
+
+Les types `?` (inconnus, ex. retour de `win(...)`) sont acceptés partout ; `print` et `win`
+sont variadiques. Les codes sont testés dans `tests/test_typecheck.py`.
 
 ## 13. Ligne de commande
 
@@ -264,8 +290,11 @@ kora build <fichier.kora> -o out.exe  Compile en PE32+ Windows x86-64 natif (0 C
 - Pas de grands entiers, pas de conversion `f64` ↔ `str`.
 - Pas d'opérateurs composés `%= &= |= ^= <<= >>=`.
 - Pas de génériques, closures, méthodes (`s.upper()`), `match`, modules, `async`.
-- Pas de vérification de bornes sur un `vec` passé en paramètre.
-- `requires` parsé mais non vérifié.
+- Pas de vérification de bornes sur un `vec` passé en paramètre dans le backend natif
+  (la VM vérifie) ; `i64` enveloppant ; `i64::MIN / -1` plante le natif (voir `SECURITY.md`).
+- `requires` parsé mais non vérifié ; `region` sans effet sur l'allocation.
+- La feuille de route (modules, ELF/Linux, Unicode `*W`, SIMD `f64`, `match`…) est dans
+  [ROADMAP.md](../ROADMAP.md).
 - Sortie standard uniquement (pas de `stderr` dédié), entrée texte par `input()`.
 - Win32 : jeu de fonctions limité à la liste de `docs/07` (extensible en une ligne dans
   `x64_pe.rs`), versions ANSI uniquement.

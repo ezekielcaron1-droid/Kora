@@ -1,9 +1,10 @@
 # Telecharge la derniere version de Kora depuis GitHub et l'extrait dans le dossier courant.
 #
-# Usage (dans PowerShell) :
+# Usage (dans PowerShell, depuis le depot) :
 #   .\scripts\download.ps1
-# ou, sans avoir encore le depot :
-#   irm https://raw.githubusercontent.com/ezekielcaron1-droid/Kora/main/scripts/download.ps1 | iex
+# Sans le depot : telechargez d'abord
+#   https://raw.githubusercontent.com/ezekielcaron1-droid/Kora/main/scripts/download.ps1
+# relisez-le si besoin, puis executez-le localement (evitez `irm ... | iex`).
 #
 # Resultat : .\Kora-main\ contenant bin\kora.exe pret a l'emploi,
 # le code source complet (kora\), les exemples, les tests et les benchmarks.

@@ -392,9 +392,9 @@ def main():
             err = r.stdout.decode("utf-8", errors="replace") + r.stderr.decode("utf-8", errors="replace")
             ok_native = r.returncode == 101 and "Kora panic: index hors bornes" in err
             rc, vout, verr = run_vm(code, d, name)
-            ok_vm = rc != 0 and "hors bornes" in verr
+            ok_vm = rc == 101 and "Kora panic: index hors bornes" in (vout + "\n" + verr)
             if ok_native and ok_vm:
-                print(f"PASS {name} (natif rc=101 panic, vm rc={rc} erreur)")
+                print(f"PASS {name} (natif rc=101 panic, vm rc=101 panic)")
                 passed += 1
             else:
                 print(

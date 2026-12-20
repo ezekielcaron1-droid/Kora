@@ -122,8 +122,25 @@ fn main() {
                 }
                 process::exit(1);
             }
-            let mut machine = vm::Vm::new(&program);
-            if let Err(e) = machine.run() {
+            // La VM tourne sur un thread dont la pile est assez grande pour la récursion
+            // profonde ; au-delà de `vm::MAX_CALL_DEPTH`, elle panique proprement.
+            let result = std::thread::scope(|scope| {
+                match std::thread::Builder::new()
+                    .name("kora-vm".to_string())
+                    .stack_size(64 * 1024 * 1024)
+                    .spawn_scoped(scope, || vm::Vm::new(&program).run().map(|_| ()))
+                {
+                    Ok(handle) => handle.join().unwrap_or_else(|_| {
+                        Err("débordement de pile (recursion trop profonde)".to_string())
+                    }),
+                    Err(e) => Err(format!("impossible de démarrer la VM: {}", e)),
+                }
+            });
+            if let Err(e) = result {
+                if let Some(msg) = vm::panic_message(&e) {
+                    println!("Kora panic: {}", msg);
+                    process::exit(101);
+                }
                 eprintln!("Erreur d'exécution: {}", e);
                 process::exit(1);
             }

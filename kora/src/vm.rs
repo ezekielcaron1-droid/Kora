@@ -5,6 +5,26 @@ use std::time::Instant;
 
 use crate::ast::*;
 
+/// Marqueur interne des panics d'exécution (parité avec le natif : `Kora panic: ...`, code 101).
+const PANIC_MARK: &str = "\u{0}kora-panic\u{0}";
+
+fn panic_err(msg: &str) -> String {
+    format!("{}{}", PANIC_MARK, msg)
+}
+
+/// Si l'erreur VM est un panic d'exécution (bornes, division par zéro, allocation, pile),
+/// retourne le message à afficher tel quel (`Kora panic: <msg>`), sinon `None`.
+pub fn panic_message(err: &str) -> Option<&str> {
+    err.strip_prefix(PANIC_MARK)
+}
+
+/// Profondeur maximale d'appels récursifs dans la VM (la VM tourne sur un thread dont la
+/// pile est dimensionnée pour cela, voir `main.rs`).
+pub const MAX_CALL_DEPTH: usize = 10_000;
+
+/// Taille maximale d'allocation d'un `vec`/`table` (identique au backend natif).
+const MAX_ALLOC_COUNT: i64 = 268_435_456;
+
 #[derive(Debug, Clone)]
 pub enum Value {
     Int(i64),
@@ -84,6 +104,7 @@ pub struct Vm<'a> {
     structs: HashMap<String, &'a StructDef>,
     functions: HashMap<String, &'a FnDef>,
     start_time: Instant,
+    depth: usize,
 }
 
 impl<'a> Vm<'a> {
@@ -100,6 +121,7 @@ impl<'a> Vm<'a> {
             structs,
             functions,
             start_time: Instant::now(),
+            depth: 0,
         }
     }
 
@@ -254,7 +276,7 @@ impl<'a> Vm<'a> {
                 let s = str_arg(&args, 0).as_bytes();
                 let i = args.get(1).map(|v| v.as_i64()).unwrap_or(-1);
                 if i < 0 || i as usize >= s.len() {
-                    return Err("index hors bornes".to_string());
+                    return Err(panic_err("index hors bornes"));
                 }
                 return Ok(Value::Str(
                     String::from_utf8_lossy(&s[i as usize..i as usize + 1]).into_owned(),
@@ -264,7 +286,7 @@ impl<'a> Vm<'a> {
                 let s = str_arg(&args, 0).as_bytes();
                 let i = args.get(1).map(|v| v.as_i64()).unwrap_or(-1);
                 if i < 0 || i as usize >= s.len() {
-                    return Err("index hors bornes".to_string());
+                    return Err(panic_err("index hors bornes"));
                 }
                 return Ok(Value::Int(s[i as usize] as i64));
             }
@@ -294,13 +316,23 @@ impl<'a> Vm<'a> {
             .get(name)
             .ok_or_else(|| format!("Fonction inconnue: {}", name))?;
 
+        if self.depth >= MAX_CALL_DEPTH {
+            return Err(panic_err("debordement de pile (recursion trop profonde)"));
+        }
+        self.depth += 1;
+        let result = self.run_user_fn(func, args);
+        self.depth -= 1;
+        result
+    }
+
+    fn run_user_fn(&mut self, func: &'a FnDef, args: Vec<Value>) -> Result<Value, String> {
         let mut env = HashMap::new();
         for (p, v) in func.params.iter().zip(args.into_iter()) {
-            env.insert(p.name.clone(), v);
+            env.insert(p.name.clone(), coerce_to(&p.ty, v));
         }
 
         match self.exec_block(&func.body, &mut env)? {
-            Flow::Return(v) => Ok(v),
+            Flow::Return(v) => Ok(coerce_to(&func.ret_ty, v)),
             _ => Ok(Value::Unit),
         }
     }
@@ -317,8 +349,12 @@ impl<'a> Vm<'a> {
 
     fn exec_stmt(&mut self, stmt: &Stmt, env: &mut HashMap<String, Value>) -> Result<Flow, String> {
         match stmt {
-            Stmt::Let { name, value, .. } => {
+            Stmt::Let { name, ty, value, .. } => {
                 let v = self.eval_expr(value, env)?;
+                let v = match ty {
+                    Some(t) => coerce_to(t, v),
+                    None => v,
+                };
                 env.insert(name.clone(), v);
                 Ok(Flow::None)
             }
@@ -329,7 +365,11 @@ impl<'a> Vm<'a> {
                 match target {
                     AssignTarget::Var(name) => {
                         let cur = env.get(name).cloned().unwrap_or(Value::Unit);
-                        let new_v = apply_assign_op(cur, *op, rhs);
+                        let mut new_v = apply_assign_op(cur, *op, rhs)?;
+                        // Conserver le type numérique de la variable (i64 -> f64 si elle est flottante).
+                        if matches!(env.get(name), Some(Value::Float(_))) && matches!(new_v, Value::Int(_)) {
+                            new_v = Value::Float(new_v.as_f64());
+                        }
                         env.insert(name.clone(), new_v);
                     }
                     AssignTarget::Field(obj, field) => {
@@ -337,27 +377,29 @@ impl<'a> Vm<'a> {
                             let mut tbl = table.borrow_mut();
                             if let Some(col) = tbl.columns.get_mut(field) {
                                 let cur = Value::Float(col[index]);
-                                let new_v = apply_assign_op(cur, *op, rhs);
+                                let new_v = apply_assign_op(cur, *op, rhs)?;
                                 col[index] = new_v.as_f64();
                             }
                         }
                     }
                     AssignTarget::Index(arr, idx_expr) => {
-                        let idx = self.eval_expr(idx_expr, env)?.as_i64() as usize;
+                        let idx = self.eval_expr(idx_expr, env)?.as_i64();
                         match env.get(arr).cloned() {
                             Some(Value::VecInt(v)) => {
                                 let mut b = v.borrow_mut();
-                                if idx < b.len() {
-                                    let cur = Value::Int(b[idx]);
-                                    b[idx] = apply_assign_op(cur, *op, rhs).as_i64();
+                                if idx < 0 || idx as usize >= b.len() {
+                                    return Err(panic_err("index hors bornes"));
                                 }
+                                let cur = Value::Int(b[idx as usize]);
+                                b[idx as usize] = apply_assign_op(cur, *op, rhs)?.as_i64();
                             }
                             Some(Value::VecFloat(v)) => {
                                 let mut b = v.borrow_mut();
-                                if idx < b.len() {
-                                    let cur = Value::Float(b[idx]);
-                                    b[idx] = apply_assign_op(cur, *op, rhs).as_f64();
+                                if idx < 0 || idx as usize >= b.len() {
+                                    return Err(panic_err("index hors bornes"));
                                 }
+                                let cur = Value::Float(b[idx as usize]);
+                                b[idx as usize] = apply_assign_op(cur, *op, rhs)?.as_f64();
                             }
                             _ => {}
                         }
@@ -487,7 +529,7 @@ impl<'a> Vm<'a> {
                 let v = self.eval_expr(rhs, env)?;
                 Ok(match op {
                     UnOp::Neg => match v {
-                        Value::Int(i) => Value::Int(-i),
+                        Value::Int(i) => Value::Int(i.wrapping_neg()),
                         Value::Float(f) => Value::Float(-f),
                         _ => v,
                     },
@@ -511,7 +553,7 @@ impl<'a> Vm<'a> {
                 }
                 let l = self.eval_expr(lhs, env)?;
                 let r = self.eval_expr(rhs, env)?;
-                Ok(eval_binary(*op, l, r))
+                eval_binary(*op, l, r)
             }
             Expr::Call { name, args, .. } => {
                 let mut eval_args = Vec::with_capacity(args.len());
@@ -541,10 +583,22 @@ impl<'a> Vm<'a> {
             }
             Expr::Index { obj, index, .. } => {
                 let o = self.eval_expr(obj, env)?;
-                let i = self.eval_expr(index, env)?.as_i64() as usize;
+                let i = self.eval_expr(index, env)?.as_i64();
                 match o {
-                    Value::VecInt(v) => Ok(Value::Int(v.borrow().get(i).copied().unwrap_or(0))),
-                    Value::VecFloat(v) => Ok(Value::Float(v.borrow().get(i).copied().unwrap_or(0.0))),
+                    Value::VecInt(v) => {
+                        let b = v.borrow();
+                        if i < 0 || i as usize >= b.len() {
+                            return Err(panic_err("index hors bornes"));
+                        }
+                        Ok(Value::Int(b[i as usize]))
+                    }
+                    Value::VecFloat(v) => {
+                        let b = v.borrow();
+                        if i < 0 || i as usize >= b.len() {
+                            return Err(panic_err("index hors bornes"));
+                        }
+                        Ok(Value::Float(b[i as usize]))
+                    }
                     _ => Ok(Value::Unit),
                 }
             }
@@ -560,7 +614,11 @@ impl<'a> Vm<'a> {
             Expr::TableNew {
                 struct_name, count, ..
             } => {
-                let n = self.eval_expr(count, env)?.as_i64().max(0) as usize;
+                let cnt = self.eval_expr(count, env)?.as_i64();
+                if cnt <= 0 || cnt > MAX_ALLOC_COUNT {
+                    return Err(panic_err("allocation invalide"));
+                }
+                let n = cnt as usize;
                 let mut columns = HashMap::new();
                 if let Some(sdef) = self.structs.get(struct_name) {
                     for f in &sdef.fields {
@@ -579,7 +637,11 @@ impl<'a> Vm<'a> {
                 init,
                 ..
             } => {
-                let n = self.eval_expr(count, env)?.as_i64().max(0) as usize;
+                let cnt = self.eval_expr(count, env)?.as_i64();
+                if cnt <= 0 || cnt > MAX_ALLOC_COUNT {
+                    return Err(panic_err("allocation invalide"));
+                }
+                let n = cnt as usize;
                 let val = self.eval_expr(init, env)?;
                 if elem_ty.is_float() {
                     Ok(Value::VecFloat(Rc::new(RefCell::new(vec![val.as_f64(); n]))))
@@ -591,9 +653,22 @@ impl<'a> Vm<'a> {
     }
 }
 
-fn apply_assign_op(cur: Value, op: AssignOp, rhs: Value) -> Value {
+/// Conversion numérique implicite `i64 -> f64` vers un type cible (identique au backend natif).
+/// `f64 -> i64` n'est pas implicite (le vérificateur de types exige `as i64`).
+fn coerce_to(ty: &Type, v: Value) -> Value {
+    if ty.is_float() {
+        match v {
+            Value::Int(i) => Value::Float(i as f64),
+            other => other,
+        }
+    } else {
+        v
+    }
+}
+
+fn apply_assign_op(cur: Value, op: AssignOp, rhs: Value) -> Result<Value, String> {
     match op {
-        AssignOp::Assign => rhs,
+        AssignOp::Assign => Ok(rhs),
         AssignOp::AddAssign => eval_binary(BinOp::Add, cur, rhs),
         AssignOp::SubAssign => eval_binary(BinOp::Sub, cur, rhs),
         AssignOp::MulAssign => eval_binary(BinOp::Mul, cur, rhs),
@@ -686,7 +761,7 @@ fn parse_int_prefix(s: &str) -> i64 {
     }
 }
 
-fn eval_binary(op: BinOp, l: Value, r: Value) -> Value {
+fn eval_binary(op: BinOp, l: Value, r: Value) -> Result<Value, String> {
     // --- Chaînes : concaténation, répétition, comparaisons (ordre octet, comme le natif) ---
     if op == BinOp::Add && (matches!(l, Value::Str(_)) || matches!(r, Value::Str(_))) {
         let s = match (&l, &r) {
@@ -695,7 +770,7 @@ fn eval_binary(op: BinOp, l: Value, r: Value) -> Value {
             (_, Value::Str(b)) => format!("{}{}", l.to_display(), b),
             _ => unreachable!(),
         };
-        return Value::Str(s);
+        return Ok(Value::Str(s));
     }
     if op == BinOp::Mul && (matches!(l, Value::Str(_)) || matches!(r, Value::Str(_))) {
         let (s, n) = match (&l, &r) {
@@ -703,7 +778,7 @@ fn eval_binary(op: BinOp, l: Value, r: Value) -> Value {
             (_, Value::Str(b)) => (b.clone(), l.as_i64()),
             _ => unreachable!(),
         };
-        return Value::Str(if n <= 0 { String::new() } else { s.repeat(n as usize) });
+        return Ok(Value::Str(if n <= 0 { String::new() } else { s.repeat(n as usize) }));
     }
     if matches!(
         op,
@@ -719,7 +794,7 @@ fn eval_binary(op: BinOp, l: Value, r: Value) -> Value {
             _ => r.to_display(),
         };
         let c = str_cmp_bytes(&a, &b);
-        return Value::Bool(match op {
+        return Ok(Value::Bool(match op {
             BinOp::Eq => c == 0,
             BinOp::Ne => c != 0,
             BinOp::Lt => c < 0,
@@ -727,14 +802,14 @@ fn eval_binary(op: BinOp, l: Value, r: Value) -> Value {
             BinOp::Gt => c > 0,
             BinOp::Ge => c >= 0,
             _ => false,
-        });
+        }));
     }
 
     let is_float = matches!(l, Value::Float(_)) || matches!(r, Value::Float(_));
     if is_float {
         let a = l.as_f64();
         let b = r.as_f64();
-        return match op {
+        return Ok(match op {
             BinOp::Add => Value::Float(a + b),
             BinOp::Sub => Value::Float(a - b),
             BinOp::Mul => Value::Float(a * b),
@@ -747,17 +822,27 @@ fn eval_binary(op: BinOp, l: Value, r: Value) -> Value {
             BinOp::Gt => Value::Bool(a > b),
             BinOp::Ge => Value::Bool(a >= b),
             _ => Value::Bool(false),
-        };
+        });
     }
 
     let a = l.as_i64();
     let b = r.as_i64();
-    match op {
+    Ok(match op {
         BinOp::Add => Value::Int(a.wrapping_add(b)),
         BinOp::Sub => Value::Int(a.wrapping_sub(b)),
         BinOp::Mul => Value::Int(a.wrapping_mul(b)),
-        BinOp::Div => Value::Int(if b != 0 { a / b } else { 0 }),
-        BinOp::Mod => Value::Int(if b != 0 { a % b } else { 0 }),
+        BinOp::Div => {
+            if b == 0 {
+                return Err(panic_err("division par zero"));
+            }
+            Value::Int(a.wrapping_div(b))
+        }
+        BinOp::Mod => {
+            if b == 0 {
+                return Err(panic_err("division par zero"));
+            }
+            Value::Int(a.wrapping_rem(b))
+        }
         BinOp::Eq => Value::Bool(a == b),
         BinOp::Ne => Value::Bool(a != b),
         BinOp::Lt => Value::Bool(a < b),
@@ -770,5 +855,5 @@ fn eval_binary(op: BinOp, l: Value, r: Value) -> Value {
         BinOp::Shl => Value::Int(a.wrapping_shl(b as u32)),
         BinOp::Shr => Value::Int(a.wrapping_shr(b as u32)),
         _ => Value::Bool(false),
-    }
+    })
 }
