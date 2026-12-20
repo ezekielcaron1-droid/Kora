@@ -98,10 +98,23 @@ impl Effect {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub imports: Vec<(String, Span)>,
+    pub externs: Vec<ExternFn>,
     pub consts: Vec<ConstDef>,
     pub enums: Vec<EnumDef>,
     pub structs: Vec<StructDef>,
     pub functions: Vec<FnDef>,
+}
+
+/// Fonction C declaree dans un bloc `extern "C" ["dll"]` (FFI portable, effet `!ffi`).
+#[derive(Debug, Clone)]
+pub struct ExternFn {
+    pub name: String,
+    /// Bibliotheque (DLL) cote Windows ; `None` = bibliotheque C par defaut (`ucrtbase.dll`).
+    /// Ignoree cote Linux (les symboles sont resolus dans libc.so.6 / libm.so.6).
+    pub lib: Option<String>,
+    pub params: Vec<Param>,
+    pub ret_ty: Type,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]

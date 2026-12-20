@@ -84,6 +84,7 @@ impl Parser {
 
     pub fn parse_program(&mut self) -> Result<Program, ParseError> {
         let mut imports: Vec<(String, Span)> = Vec::new();
+        let mut externs: Vec<ExternFn> = Vec::new();
         let mut consts = Vec::new();
         let mut enums = Vec::new();
         let mut structs = Vec::new();
@@ -106,6 +107,9 @@ impl Parser {
                             });
                         }
                     }
+                }
+                TokenKind::Extern => {
+                    self.parse_extern(&mut externs)?;
                 }
                 TokenKind::Const => {
                     let kw = self.advance();
@@ -146,7 +150,99 @@ impl Parser {
             self.skip_newlines();
         }
 
-        Ok(Program { imports, consts, enums, structs, functions })
+        Ok(Program { imports, externs, consts, enums, structs, functions })
+    }
+
+    /// Bloc `extern "C" ["dll"]` : declarations de fonctions C, un `fn` par ligne.
+    fn parse_extern(&mut self, externs: &mut Vec<ExternFn>) -> Result<(), ParseError> {
+        let kw = self.expect(&TokenKind::Extern, "`extern`")?;
+        match self.peek_kind().clone() {
+            TokenKind::Str(abi) if abi == "C" => {
+                self.advance();
+            }
+            other => {
+                return Err(ParseError {
+                    message: format!(
+                        "Attendu \"C\" apres `extern` (trouve {:?}) : seul l'ABI C est supportee",
+                        other
+                    ),
+                    span: self.peek().span,
+                });
+            }
+        }
+        let lib = match self.peek_kind().clone() {
+            TokenKind::Str(dll) => {
+                let sp = self.advance().span;
+                if dll.is_empty() || dll.contains('\0') {
+                    return Err(ParseError {
+                        message: "Nom de bibliotheque invalide apres `extern \"C\"`".to_string(),
+                        span: sp,
+                    });
+                }
+                Some(dll)
+            }
+            _ => None,
+        };
+        self.skip_newlines();
+        self.expect(&TokenKind::Indent, "bloc indent pour `extern`")?;
+        self.skip_newlines();
+        while !matches!(self.peek_kind(), TokenKind::Dedent | TokenKind::Eof) {
+            if !matches!(self.peek_kind(), TokenKind::Fn) {
+                return Err(ParseError {
+                    message: format!(
+                        "Declaration invalide dans `extern \"C\"`: {:?} (attendu `fn`)",
+                        self.peek_kind()
+                    ),
+                    span: self.peek().span,
+                });
+            }
+            self.advance();
+            let (name, nspan) = self.expect_ident("nom de fonction externe")?;
+            self.expect(&TokenKind::LParen, "`(`")?;
+            let mut params = Vec::new();
+            while !matches!(self.peek_kind(), TokenKind::RParen | TokenKind::Eof) {
+                if matches!(self.peek_kind(), TokenKind::Mut) {
+                    return Err(ParseError {
+                        message: "`mut` est interdit dans une declaration `extern \"C\"`".to_string(),
+                        span: self.peek().span,
+                    });
+                }
+                let (pname, pspan) = self.expect_ident("nom de parametre")?;
+                self.expect(&TokenKind::Colon, "`:`")?;
+                let ty = self.parse_type()?;
+                params.push(Param {
+                    is_mut: false,
+                    name: pname,
+                    ty,
+                    span: pspan,
+                });
+                if matches!(self.peek_kind(), TokenKind::Comma) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RParen, "`)`")?;
+            let ret_ty = if matches!(self.peek_kind(), TokenKind::Arrow) {
+                self.advance();
+                self.parse_type()?
+            } else {
+                Type::Unit
+            };
+            externs.push(ExternFn {
+                name,
+                lib: lib.clone(),
+                params,
+                ret_ty,
+                span: nspan,
+            });
+            self.skip_newlines();
+        }
+        if matches!(self.peek_kind(), TokenKind::Dedent) {
+            self.advance();
+        }
+        let _ = kw;
+        Ok(())
     }
 
     fn parse_module_item(

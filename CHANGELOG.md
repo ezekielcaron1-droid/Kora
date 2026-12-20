@@ -8,9 +8,9 @@ _(Rien pour l'instant.)_
 
 ## [0.4.0] — 2026-12-20
 
-Priorité **VM (`kora run`)** et **expérience développeur** ; le reste de la liste v0.4.0
-(fonctionnalités de langage, FFI C portable, LSP, DWARF, stdlib…) est reporté et détaillé
-dans ROADMAP.md.
+Priorité **VM (`kora run`)** et **expérience développeur**, puis les fonctionnalités de langage et
+la FFI C portable (`extern "C"`) ; le reste de la liste v0.4.0 (LSP, DWARF, stdlib…) est reporté
+et détaillé dans ROADMAP.md.
 
 ### VM plus rapide (fast-paths alignés sur le backend natif)
 - **Récursion pure de forme `fib`** (`if n <= k { return n }; return f(n - d1) + f(n - d2)`) :
@@ -179,9 +179,36 @@ dans ROADMAP.md.
   ré-exécutable.
 - Backend natif : refus explicite (`backend natif`) ; cas différentiel `native_rejects_interp`.
 
+### FFI C portable (`extern "C"`) — PE32+ et ELF dynamique
+- Bloc(s) de premier niveau `extern "C" ["dll"]` avec une déclaration `fn nom(p: Type, ...) [-> Type]`
+  par ligne ; DLL optionnelle (`ucrtbase.dll` par défaut sous Windows, `libc.so.6`/`libm.so.6`
+  sous Linux). Types acceptés : `i64`, `bool`, `str` (pointeur NUL-terminé), `unit` ; 6 paramètres
+  maximum. Nouveau code d'erreur **`E0222`** (type ou nombre de paramètres non supporté,
+  `kora explain E0222`) ; nom en conflit avec un builtin/extern (`E0101`) ou une fonction Kora
+  (`E0102`) ; effet `!ffi` exigé (`E0315`), arité (`E0301`) et types (`E0307`) vérifiés.
+- **PE32+** : chaque DLL externe devient un descripteur d'import réel (le binaire importe la
+  vraie bibliothèque) ; ABI Win64 réutilisée (`rcx`/`rdx`/`r8`/`r9` + pile) ; retour `bool`
+  normalisé (`0`/`1`), retour `unit` ignoré. Callbacks C via `fn_addr` (ABI Win64) validés avec
+  `qsort` (4 arguments), `qsort_s` (5 arguments, callback `(ctx, a, b)`) et `bsearch_s` (6 arguments).
+- **ELF (`--target linux`)** : mode **dynamique** dès qu'un extern est déclaré (`PT_PHDR`,
+  `PT_INTERP` `/lib64/ld-linux-x86-64.so.2`, `PT_DYNAMIC`, `DT_NEEDED` `libc.so.6`/`libm.so.6`,
+  `.dynsym` `SHN_UNDEF`, `DT_HASH` SysV réel, GOT + `R_X86_64_GLOB_DAT`, trampolines qui traduisent
+  l'ABI Win64 interne vers l'ABI SysV, slot d'import 0 → `exit` de libc pour vider stdio) ; sans
+  extern, l'ELF reste statique zéro libc (un seul `PT_LOAD`, ni `PT_INTERP` ni `PT_DYNAMIC`).
+- **VM** : erreur d'exécution explicite `` `nom` (extern "C") n'est pas disponible dans la VM :
+  compilez en natif avec `kora build` `` ; `kora check`, `kora fmt` (regroupement par bibliothèque,
+  idempotent) et `kora explain E0222` fonctionnent.
+- **Tests** : différentiel +5 cas (`extern_c_basic`, `extern_c_malloc`, `extern_c_qsort`,
+  `extern_c_qsort_s`, `extern_c_bsearch_s`) → **48 PASS / 0 FAIL / 2 SKIP** ; `tests/test_linux.py`
+  gagne `EXTERN_C_CASES` (exécutions réelles : `strlen`/`strcmp`/`atoi`/`toupper`, `malloc`/`free`,
+  `snprintf` à 6 arguments, valables grâce à glibc) et `section_extern_c` (structure de l'ELF
+  dynamique, `kora check` E0222, message de la VM, `kora explain`).
+- **Limites documentées** : pas de `f64`, structures, tuples, `vec` ni slices dans les signatures ;
+  callbacks `fn_addr` réservés au PE ; `snprintf`/`sprintf` absents d'`ucrtbase.dll` (présents dans
+  glibc) ; ordre `print` Kora / `puts` C non garanti.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
-- FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.
 - Réduction de l'écart VM ↔ natif pour les accès de champs hors motif (`for x in vec` est fait).
 - LSP, symboles de debug (DWARF/PDB), hash map/set/random/formatage de chaînes.
 - Taille ELF, vectorisation SIMD, packaging Linux/scoop/winget, auto-hébergement, macOS/ARM64.

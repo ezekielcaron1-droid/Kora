@@ -473,6 +473,70 @@ fn main() !io
   (`"{"a {b}"}"`) non prise en charge de façon garantie ; `fmt` n'échappe pas les caractères
   de contrôle dans les littéraux (comme pour les chaînes ordinaires).
 
+## 5 terdecies. FFI C portable (`extern "C"`)
+
+Déclarer des fonctions C d'une bibliothèque système et les appeler comme des fonctions Kora
+ordinaires (sans `win(...)`) :
+
+```kora
+extern "C" "ucrtbase.dll"
+    fn strlen(s: str) -> i64
+    fn malloc(n: i64) -> i64
+    fn free(p: i64)
+
+extern "C"
+    fn atoi(s: str) -> i64
+
+fn main() !io !ffi
+    let p = malloc(16)
+    mem_store8(p, 0, 72)
+    mem_store8(p, 1, 0)
+    print(ptr_str(p))
+    print(atoi("42"))
+    free(p)
+```
+
+- **Syntaxe** : un ou plusieurs blocs de premier niveau `extern "C" ["dll"]` indentés, une
+  déclaration `fn nom(p: Type, ...) [-> Type]` par ligne. La DLL est optionnelle : par défaut
+  `ucrtbase.dll` sous Windows ; sous Linux (`--target linux`), les noms sont résolus dans
+  `libc.so.6` puis `libm.so.6`. Ni `mut`, ni effets (`!io`…), ni `pub`/`mod`. `kora fmt`
+  regroupe les déclarations par bibliothèque, en tête de fichier (sortie idempotente).
+- **Types acceptés** : `i64`, `bool`, `str` (pointeur `char*` NUL-terminé) et `unit` (retour
+  seulement) ; **6 paramètres maximum** (ABI Win64 : `rcx`, `rdx`, `r8`, `r9`, puis pile).
+  Tout autre type (`f64`, structure, tuple, `vec`, slice) ou plus de 6 paramètres → **`E0222`**
+  (`kora explain E0222`). Un `str` passé à C doit être NUL-terminé : les littéraux Kora le
+  sont ; une chaîne construite à l'exécution doit l'être aussi (sinon comportement indéfini).
+- **Noms** : un extern ne peut pas porter le nom d'un builtin, d'un autre extern (`E0101`)
+  ni d'une fonction Kora (`E0102`) ; paramètres dupliqués → `E0101`.
+- **Appels** : fonction ordinaire ; arité (`E0301`) et types (`E0307`) vérifiés ; l'appel
+  exige l'effet **`!ffi`** (`E0315`), comme les builtins Win32. Un retour `bool` est
+  normalisé (`0`/`1`) à partir de la valeur C non nulle ; un retour `unit` est ignoré.
+- **Backend PE32+ (Windows)** : chaque DLL externe devient un descripteur d'import réel (en
+  plus de kernel32/user32/gdi32/comdlg32) ; le binaire importe la vraie bibliothèque
+  (`ucrtbase.dll` par défaut). Les callbacks C (`qsort`, `qsort_s`, `bsearch_s`…) se passent
+  avec `fn_addr("nom")` — ABI Win64 uniquement, donc valables sur PE seulement. Attention :
+  pour `qsort_s` / `bsearch_s`, le premier argument du callback est le **contexte** (pas
+  l'élément).
+- **Backend ELF (`--target linux`)** : si le programme contient au moins un extern, l'ELF
+  passe en mode **dynamique** : `PT_INTERP` (`/lib64/ld-linux-x86-64.so.2`), `DT_NEEDED`
+  `libc.so.6` et `libm.so.6`, symboles `SHN_UNDEF` dans `.dynsym` avec un `DT_HASH` SysV
+  réel, une GOT par symbole (`R_X86_64_GLOB_DAT`) et des **trampolines** qui traduisent
+  l'ABI Win64 interne (`rcx`/`rdx`/`r8`/`r9` + pile) vers l'ABI SysV (`rdi`/`rsi`/`rdx`/
+  `rcx`/`r8`/`r9`) avant de sauter par la GOT ; le slot d'import 0 passe par `exit` de libc
+  pour vider les tampons stdio à la sortie. Sans aucun extern, l'ELF reste **statique zéro
+  libc** (un seul `PT_LOAD`, ni `PT_INTERP` ni `PT_DYNAMIC`).
+- **VM (`kora run`)** : un appel extern échoue explicitement avec `` `nom` (extern "C") n'est
+  pas disponible dans la VM : compilez en natif avec `kora build` `` ; `kora check` et
+  `kora fmt` fonctionnent.
+- **Limites connues** : pas de flottants (`f64`), structures, tuples, `vec` ni slices dans
+  les signatures ; callbacks `fn_addr` réservés au PE (ABI SysV non gérée) ; `snprintf` /
+  `sprintf` ne sont **pas** exportés par `ucrtbase.dll` (ils le sont par glibc : le test
+  Linux `extern_c_six_args` utilise `snprintf` à 6 arguments) ; l'ordre entre `print` Kora
+  (tampon vidé par `exit`) et `puts` C (stdio) n'est pas garanti ; toute fonction déclarée
+  doit exister réellement dans la bibliothèque, sinon le chargement du binaire échoue ;
+  sous ELF dynamique, les appels système directs des shims ne sont plus utilisés pour les
+  imports kernel32 (ils passent par la libc).
+
 ## 5 bis. Enums, `match`, `Option` et `Result`
 
 ```kora
@@ -692,6 +756,8 @@ Sur la **cible Linux** (`--target linux`), `win(...)` est refusé à la compilat
 `Erreur backend natif x86-64: win(...) n'est pas supporté pour la cible Linux (ELF) …`) : la
 FFI Win32 (user32/gdi32/comdlg32) est réservée à Windows. `mem_alloc`, `mem_load*`,
 `mem_store*`, `fn_addr` et `ptr_str` restent disponibles (allocation via `mmap`/`munmap`).
+La FFI C portable (`extern "C"`) fonctionne sur les deux cibles (PE32+ et ELF dynamique) :
+voir le § 5 terdecies.
 
 ## 12. Sécurité à l'exécution (natif **et** VM, parité garantie)
 
@@ -720,10 +786,11 @@ dans [SECURITY.md](../SECURITY.md).
 
 | Code | Signification |
 | :--- | :--- |
-| `E0101` / `E0102` | type déjà défini / fonction déjà définie (doublon) |
+| `E0101` / `E0102` | type déjà défini / fonction ou nom déjà défini (doublon ; aussi : nom d'extern en conflit avec un builtin ou un autre extern) |
 | `E0201` / `E0203` | affectation à une variable, un élément de tableau ou un objet non mutable (ajoutez `mut`) |
 | `E0202` | tableau inconnu |
 | `E0210` / `E0211` | champ inexistant sur le type / type inconnu dans `table[T]` |
+| `E0222` | déclaration `extern "C"` invalide : type non supporté (`f64`, structure, tuple, `vec`, slice…) ou plus de 6 paramètres (voir § 5 terdecies) |
 | `E03xx` | voir ci-dessous (typage, appels, effets) |
 | `E0301` / `E0302` | nombre d'arguments incorrect / fonction inconnue |
 | `E0303` | type incompatible : annotation `let`, affectation, élément de `vec`, initialisation `vec[T](n, val)` |
@@ -765,9 +832,12 @@ kora build <fichier.kora> [--target windows|linux] [-o sortie]
   automatiquement si le programme utilise une fonction Win32 hors kernel32 (cible Windows).
 - Codes de sortie : `0` succès, `1` erreur (compilation/VM), `101` panic à l'exécution.
 
-### 13 bis. Cible Linux (`--target linux`, ELF64, zéro libc)
+### 13 bis. Cible Linux (`--target linux`, ELF64, zéro libc par défaut)
 
-- **Format** : ELF64 `ET_EXEC` x86-64, point d'entrée `0x401000`, un seul segment `PT_LOAD`
+- **Format** : ELF64 `ET_EXEC` x86-64, point d'entrée `0x401000`. Par défaut (aucun `extern "C"`),
+  un seul segment `PT_LOAD` (RWX), ni `PT_INTERP` ni `PT_DYNAMIC` : le binaire ne dépend ni de
+  `libc` ni de `ld.so`. Dès qu'un `extern "C"` est déclaré, l'ELF passe en mode **dynamique**
+  (voir la puce « FFI C » ci-dessous et le § 5 terdecies).
   (RWX), ni `PT_INTERP` ni `PT_DYNAMIC` : le binaire ne dépend ni de `libc` ni de `ld.so`.
 - **Runtime** : le même code machine que la cible Windows (ABI Win64 interne) ; seuls les
   appels aux 16 imports kernel32 sont redirigés, via une table d'adresses en `.rdata`, vers
@@ -784,6 +854,16 @@ kora build <fichier.kora> [--target windows|linux] [-o sortie]
   un espace ou une tabulation est mis entre guillemets pour que `arg_*` le retrouve tel quel.
 - **Compilation croisée** : `kora build prog.kora --target linux` fonctionne aussi depuis un
   hôte Windows (le compilateur produit l'ELF ; l'exécution, elle, demande un noyau Linux).
+- **FFI C (`extern "C"`)** : ELF dynamique (segment unique RWX, `PT_PHDR`, `PT_INTERP`
+  `/lib64/ld-linux-x86-64.so.2`, `PT_DYNAMIC`, `PT_GNU_STACK`) ; `.dynsym` `SHN_UNDEF` avec un
+  `DT_HASH` SysV réel et `DT_NEEDED` `libc.so.6`/`libm.so.6` ; une GOT par symbole importé
+  (`R_X86_64_GLOB_DAT`) et un trampoline par extern qui traduit l'ABI Win64 interne vers l'ABI
+  SysV (`rdi`/`rsi`/`rdx`/`rcx`/`r8`/`r9`) avant de sauter par la GOT ; le slot d'import 0
+  passe par `exit` (libc) pour vider les tampons stdio à la sortie. Sans `extern`, rien ne
+  change (ELF statique zéro libc). Validé par `tests/test_linux.py` : exécutions réelles
+  (`strlen`/`strcmp`/`atoi`/`toupper`, `malloc`/`free`, `snprintf` à 6 arguments) et contrôle
+  structurel de l'ELF dynamique (segments, `.dynsym`, `DT_HASH`, `RELA`, trampolines 1/2/3/6
+  arguments, IAT/GOT).
 - **Validation** : sur hôte Linux, `python3 tests/test_linux.py` (job CI `linux-test`,
   `ubuntu-latest`) compare l'ELF exécuté nativement à la VM, vérifie les E/S, les panics
   (code 101), le rejet de `win(...)` et l'en-tête ELF. Sur hôte non Linux, ce script
@@ -808,6 +888,10 @@ kora build <fichier.kora> [--target windows|linux] [-o sortie]
 - `requires` vérifié à l'exécution (pas de clause `ensures`) ; `region` libère les `vec` du
   bloc à sa sortie (pas une arène ; un saut hors du bloc laisse au pire une fuite).
 - Cible Linux : pas de FFI Win32 (`win(...)` refusé), pas de GUI, pas de sous-système PE ;
+- FFI C portable (`extern "C"`) : types `i64`, `bool`, `str` et `unit`, 6 paramètres maximum
+  (`E0222`), pas de `f64`/structures/tuples/`vec`/slices ; callbacks `fn_addr` réservés au PE
+  (ABI Win64) ; `snprintf`/`sprintf` absents d'`ucrtbase.dll` ; sous Linux, un extern rend
+  l'ELF dynamique (voir § 5 terdecies).
   le reste du langage et des builtins est identique (voir § 13 bis).
 - La feuille de route (modules, Unicode `*W`, SIMD `f64`, `match`…) est dans
   [ROADMAP.md](../ROADMAP.md).

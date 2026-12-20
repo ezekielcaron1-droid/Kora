@@ -10,13 +10,16 @@ réel du code, vérifié par la suite de tests. La référence du langage à jou
   `kora run examples/fib.kora` ≈ 0,12 s ; boucle de Collatz ≈ 0,09 s ; sommes `for i in a..b
   { s += i }` O(1) ≈ 0,008 s) ; diagnostics avec extrait de code souligné (`^^^`) pour
   lexer/parseur/vérificateur ; `kora explain E0xxx` / `kora --explain E0xxx` (catalogue
-  E0000-E0315). Voir CHANGELOG.md.
-- **Restant à faire (listes v0.4.0)** : bytecode VM/JIT complet ; génériques, enums + `match`,
-  `Option`/`Result`, modules/imports, closures, slices ; FFI C portable (`extern "C"`) ;
-  natif : accès de champs hors motif ; LSP ; DWARF/PDB ; stdlib : hash map,
-  set, formatage `"{x}"`, random ; réduction de la taille ELF ; SIMD/vectorisation réelle ;
-  allocation de registres avancée ; packaging Linux/scoop/winget ; auto-hébergement ;
-  macOS (Mach-O) et ARM64.
+  E0000-E0315) ; fonctionnalités de langage (enums/`match`, génériques, structures, tuples,
+  slices, modules, closures, `defer`, `const`, destructuration, interpolation) ; **FFI C portable
+  `extern "C"`** (PE32+ via `ucrtbase.dll`, ELF dynamique `libc`/`libm` avec trampolines ABI
+  Win64 → SysV). Voir CHANGELOG.md.
+- **Restant à faire (listes v0.4.0)** : bytecode VM/JIT complet ; natif : accès de champs
+  hors motif, enums/`match`, génériques, structures, tuples, slices, closures, `defer`,
+  destructuration et interpolation ; LSP ; DWARF/PDB ; stdlib : hash map, set, formatage
+  `"{x}"`, random ; réduction de la taille ELF ; SIMD/vectorisation réelle ; allocation de
+  registres avancée ; packaging Linux/scoop/winget ; auto-hébergement ; macOS (Mach-O) et
+  ARM64.
 
 - **v0.3.0 (durcissement, liste de corrections v0.2.0)** : compteur de profondeur d'appel
   natif (panic rc 101 à 10 000 appels, parité VM) ; littéral `-9223372036854775808`

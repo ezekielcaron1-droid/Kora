@@ -134,6 +134,136 @@ REPO_ARGS = {
 }
 
 
+# FFI C portable (extern "C") : le PE32+ appelle les vraies DLL (ucrtbase.dll) et doit
+# produire la sortie attendue ; la VM, elle, doit refuser explicitement (compilez en natif).
+# Les callbacks (fn_addr) suivent l'ABI Win64 : valables cote PE uniquement.
+# (nom, code, sortie native attendue)
+EXTERN_CASES = [
+    (
+        "extern_c_basic",
+        'extern "C"\n'
+        '    fn strlen(s: str) -> i64\n'
+        '    fn strcmp(a: str, b: str) -> i64\n'
+        '    fn atoi(s: str) -> i64\n'
+        '    fn toupper(c: i64) -> i64\n'
+        '\n'
+        'fn main() !io !ffi\n'
+        '    print(strlen("bonjour"))\n'
+        '    print(strcmp("abc", "abc"))\n'
+        '    print(strcmp("abc", "abd") < 0)\n'
+        '    print(atoi("42") + 1)\n'
+        '    print(toupper(97))\n'
+        '    let s = "salut"\n'
+        '    print(strlen(s) + strlen(""))\n',
+        "7\n0\n1\n43\n65\n5\n",
+    ),
+    (
+        "extern_c_malloc",
+        'extern "C" "ucrtbase.dll"\n'
+        '    fn strlen(s: str) -> i64\n'
+        '    fn malloc(n: i64) -> i64\n'
+        '    fn free(p: i64)\n'
+        '\n'
+        'fn main() !io !ffi\n'
+        '    let p = malloc(16)\n'
+        '    mem_store8(p, 0, 72)\n'
+        '    mem_store8(p, 1, 105)\n'
+        '    mem_store8(p, 2, 0)\n'
+        '    print(ptr_str(p))\n'
+        '    free(p)\n'
+        '    print(strlen("ok"))\n',
+        "Hi\n2\n",
+    ),
+    (
+        "extern_c_qsort",
+        'extern "C"\n'
+        '    fn qsort(base: i64, num: i64, width: i64, compar: i64)\n'
+        '\n'
+        'fn cmp(a: i64, b: i64) -> i64 !ffi\n'
+        '    let x = mem_load32(a, 0)\n'
+        '    let y = mem_load32(b, 0)\n'
+        '    if x < y\n'
+        '        return -1\n'
+        '    if x > y\n'
+        '        return 1\n'
+        '    return 0\n'
+        '\n'
+        'fn main() !io !ffi\n'
+        '    let arr = mem_alloc(16)\n'
+        '    mem_store32(arr, 0, 30)\n'
+        '    mem_store32(arr, 4, 10)\n'
+        '    mem_store32(arr, 8, 20)\n'
+        '    mem_store32(arr, 12, 5)\n'
+        '    qsort(arr, 4, 4, fn_addr("cmp"))\n'
+        '    print(mem_load32(arr, 0))\n'
+        '    print(mem_load32(arr, 4))\n'
+        '    print(mem_load32(arr, 8))\n'
+        '    print(mem_load32(arr, 12))\n',
+        "5\n10\n20\n30\n",
+    ),
+    (
+        "extern_c_qsort_s",
+        'extern "C" "ucrtbase.dll"\n'
+        '    fn qsort_s(base: i64, num: i64, width: i64, compar: i64, ctx: i64)\n'
+        '\n'
+        'fn cmp3(ctx: i64, a: i64, b: i64) -> i64 !ffi\n'
+        '    if ctx != 777\n'
+        '        return 0\n'
+        '    let x = mem_load32(a, 0)\n'
+        '    let y = mem_load32(b, 0)\n'
+        '    if x < y\n'
+        '        return -1\n'
+        '    if x > y\n'
+        '        return 1\n'
+        '    return 0\n'
+        '\n'
+        'fn main() !io !ffi\n'
+        '    let arr = mem_alloc(16)\n'
+        '    mem_store32(arr, 0, 30)\n'
+        '    mem_store32(arr, 4, 10)\n'
+        '    mem_store32(arr, 8, 20)\n'
+        '    mem_store32(arr, 12, 5)\n'
+        '    qsort_s(arr, 4, 4, fn_addr("cmp3"), 777)\n'
+        '    print(mem_load32(arr, 0))\n'
+        '    print(mem_load32(arr, 4))\n'
+        '    print(mem_load32(arr, 8))\n'
+        '    print(mem_load32(arr, 12))\n',
+        "5\n10\n20\n30\n",
+    ),
+    (
+        "extern_c_bsearch_s",
+        'extern "C" "ucrtbase.dll"\n'
+        '    fn bsearch_s(key: i64, base: i64, num: i64, width: i64, compar: i64, ctx: i64) -> i64\n'
+        '\n'
+        'fn cmp3(ctx: i64, k: i64, e: i64) -> i64 !ffi\n'
+        '    if ctx != 888\n'
+        '        return -1\n'
+        '    let a = mem_load32(k, 0)\n'
+        '    let b = mem_load32(e, 0)\n'
+        '    if a < b\n'
+        '        return -1\n'
+        '    if a > b\n'
+        '        return 1\n'
+        '    return 0\n'
+        '\n'
+        'fn main() !io !ffi\n'
+        '    let arr = mem_alloc(16)\n'
+        '    mem_store32(arr, 0, 5)\n'
+        '    mem_store32(arr, 4, 10)\n'
+        '    mem_store32(arr, 8, 20)\n'
+        '    mem_store32(arr, 12, 30)\n'
+        '    let key = mem_alloc(4)\n'
+        '    mem_store32(key, 0, 20)\n'
+        '    let pos = bsearch_s(key, arr, 4, 4, fn_addr("cmp3"), 888)\n'
+        '    print((pos - arr) / 4)\n'
+        '    mem_store32(key, 0, 11)\n'
+        '    let pos2 = bsearch_s(key, arr, 4, 4, fn_addr("cmp3"), 888)\n'
+        '    print(pos2 == 0)\n',
+        "2\n1\n",
+    ),
+]
+
+
 def build_and_run_native(src, exe, prog_args, timeout):
     b = subprocess.run([KORA, "build", src, "-o", exe], capture_output=True, text=True, timeout=60)
     if b.returncode != 0:
@@ -219,6 +349,26 @@ def main():
                 failures.append(name)
                 print(f"FAIL {name:<32} | rejected={rejected} vm_ok={vm_ok} vm rc={v_rc} out={v_out.strip()[:80]!r} err={(b.stderr or b.stdout).strip()[:120]!r}")
 
+        print("\n=== FFI C (extern \"C\") : natif PE correct, VM refusee explicitement ===")
+        for name, code, expected in EXTERN_CASES:
+            src = os.path.join(d, f"{name}.kora")
+            exe = os.path.join(d, f"{name}.exe")
+            with open(src, "w", encoding="utf-8", newline="\n") as f:
+                f.write(code)
+            if os.path.exists(exe):
+                os.remove(exe)
+            n_status, n_rc, n_out, n_err = build_and_run_native(src, exe, [], NATIVE_TIMEOUT)
+            v_status, v_rc, v_out, v_err = run_vm(src, [], VM_TIMEOUT)
+            native_ok = n_status == "OK" and n_rc == 0 and n_out == expected
+            vm_rejected = v_status == "OK" and v_rc != 0 and "pas disponible dans la VM" in (v_err + v_out)
+            if native_ok and vm_rejected:
+                counts["pass"] += 1
+                print(f"PASS {name:<32} | PE rc=0 | {len(expected.splitlines())} ligne(s) conforme(s) | VM refusee")
+            else:
+                counts["fail"] += 1
+                failures.append(name)
+                print(f"FAIL {name:<32} | native_ok={native_ok} (rc={n_rc} out={n_out.strip()[:80]!r} err={n_err.strip()[:80]!r}) vm_rejected={vm_rejected} (rc={v_rc} err={v_err.strip()[:80]!r})")
+
         print("\n=== DIFFERENTIEL : exemples et applications du depot ===")
         files = sorted(glob.glob(os.path.join(ROOT, "examples", "*.kora")))
         files += sorted(glob.glob(os.path.join(ROOT, "apps", "*.kora")))
@@ -226,6 +376,10 @@ def main():
             rel = os.path.relpath(path, ROOT).replace("\\", "/")
             with open(path, encoding="utf-8") as f:
                 text = f.read()
+            if 'extern "C"' in text:
+                counts["skip"] += 1
+                print(f"SKIP {rel:<32} | FFI C (non disponible en VM)")
+                continue
             if "win(" in text or "mem_alloc" in text or "fn_addr" in text:
                 counts["skip"] += 1
                 print(f"SKIP {rel:<32} | FFI Win32 (stub en VM, non comparable)")

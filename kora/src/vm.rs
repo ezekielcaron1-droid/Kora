@@ -386,6 +386,8 @@ pub struct Vm<'a> {
     consts: Vec<&'a ConstDef>,
     /// Constantes de premier niveau, evaluees avant `main` et copiees dans chaque fonction.
     globals: HashMap<String, Value>,
+    /// Fonctions declarees `extern "C"` : indisponibles dans la VM (erreur explicite a l'appel).
+    externs: Vec<String>,
 }
 
 impl<'a> Vm<'a> {
@@ -421,6 +423,7 @@ impl<'a> Vm<'a> {
             cli_args,
             consts: program.consts.iter().collect(),
             globals: HashMap::new(),
+            externs: program.externs.iter().map(|e| e.name.clone()).collect(),
         }
     }
 
@@ -646,6 +649,13 @@ impl<'a> Vm<'a> {
             "fn_addr" => return Ok(Value::Int(0)),
             "ptr_str" => return Ok(Value::Str(String::new())),
             _ => {}
+        }
+
+        if self.externs.iter().any(|e| e == name) {
+            return Err(format!(
+                "`{}` (extern \"C\") n'est pas disponible dans la VM : compilez en natif avec `kora build`",
+                name
+            ));
         }
 
         let func = *self

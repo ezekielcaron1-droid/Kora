@@ -51,6 +51,7 @@ fn explain_code(code: &str) -> Option<&'static str> {
         "E0000" => "E0000 — Lecture du fichier impossible.\n  Le fichier passé à kora est absent, illisible ou n'est pas de l'UTF-8 valide.\n  Vérifiez le chemin et l'encodage (UTF-8 sans BOM).",
         "E0001" => "E0001 — Erreur de lexage.\n  Un caractère ou un littéral est invalide (entier hors i64, chaîne non terminée, indentation\n  incohérente...). Vérifiez la ligne soulignée ; les entiers négatifs extrêmes s'écrivent\n  directement `-9223372036854775808`.",
         "E0002" => "E0002 — Erreur de syntaxe.\n  Le parseur ne reconnaît pas la structure du programme (indentation, `:` manquant,\n  expressions mal formées...). Comparez avec la référence docs/08-REFERENCE-LANGAGE.md.",
+        "E0222" => "E0222 - Declaration ou appel `extern \"C\"` invalide.\n  Une fonction `extern \"C\"` accepte au plus 6 parametres, de types i64, bool, str ou unit\n  (retour compris), et son nom doit etre libre (ni fonction, ni builtin, ni autre extern).\n  Son appel exige l'effet `!ffi` et n'est pas disponible dans la VM (`kora run`).",
         "E0201" => "E0201 — Écriture dans un tableau non mutable.\n  Un `vec` ou une `table` doit être déclaré `let mut` pour être modifié.\n  Correction : `let mut a = ...`.",
         "E0202" => "E0202 — Variable inconnue.\n  Le nom utilisé n'est pas déclaré dans la portée courante, ou n'est pas un paramètre.\n  Vérifiez l'orthographe ; pour passer une fonction à `fn_addr`, mettez son nom entre\n  guillemets : `fn_addr(\"main\")`.",
         "E0301" => "E0301 — Nombre d'arguments incorrect.\n  La fonction appelée n'attend pas ce nombre d'arguments. Consultez sa signature (`fn`).",
@@ -117,6 +118,15 @@ fn load_imports(
             }
             program.consts.push(c);
         }
+        for ex in sub.externs {
+            if program.externs.iter().any(|x| x.name == ex.name) {
+                return Err(format!(
+                    "Import `{}`: fonction externe `{}` deja declaree",
+                    imp, ex.name
+                ));
+            }
+            program.externs.push(ex);
+        }
         for st in sub.structs {
             if program.structs.iter().any(|x| x.name == st.name) {
                 return Err(format!("Import `{}`: type `{}` deja declare", imp, st.name));
@@ -144,7 +154,7 @@ fn main() {
             }
             None => {
                 eprintln!(
-                    "Code inconnu: {} (codes: E0000, E0001, E0002, E0201, E0202, E0301-E0308, E0312-E0315).",
+                    "Code inconnu: {} (codes: E0000, E0001, E0002, E0201, E0202, E0212-E0222, E0301-E0308, E0312-E0315).",
                     args[2]
                 );
                 process::exit(1);

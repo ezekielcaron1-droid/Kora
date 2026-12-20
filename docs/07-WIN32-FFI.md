@@ -236,3 +236,56 @@ backends : `kora check` et `kora run` rejettent un appel FFI sans `!ffi` dans la
 - Les helpers E/S du runtime (`read_file`, `write_file`, `file_exists`, `delete_file`,
   `env_get`, `input`, `arg_*`) sont compilés par le même codegen et passent par les shims
   kernel32 → syscalls Linux (voir `docs/08-REFERENCE-LANGAGE.md`, § 13 bis).
+
+
+---
+
+## 6. FFI C portable (`extern "C"`)
+
+En plus de `win(...)`, Kora déclare des fonctions C standard dans un bloc `extern "C"` :
+
+```kora
+extern "C" "ucrtbase.dll"
+    fn strlen(s: str) -> i64
+    fn qsort(base: i64, num: i64, width: i64, compar: i64)
+
+fn cmp(a: i64, b: i64) -> i64 !ffi
+    let x = mem_load32(a, 0)
+    let y = mem_load32(b, 0)
+    if x < y
+        return -1
+    if x > y
+        return 1
+    return 0
+
+fn main() !io !ffi
+    let arr = mem_alloc(16)
+    mem_store32(arr, 0, 30)
+    mem_store32(arr, 4, 10)
+    print(strlen("bonjour"))
+    qsort(arr, 2, 4, fn_addr("cmp"))
+    print(mem_load32(arr, 0))
+```
+
+- **Bibliothèque** : `"ucrtbase.dll"` par défaut (UCRT de Windows 10/11) ; un autre nom
+  (`extern "C" "kernel32.dll"`, `"user32.dll"`, une DLL à vous…) ajoute un descripteur
+  d'import réel au PE, à la suite de kernel32/user32/gdi32/comdlg32. Le chargeur Windows
+  résout chaque fonction déclarée au démarrage : une fonction absente fait échouer le
+  chargement.
+- **Types** : `i64`, `bool`, `str` (`char*` NUL-terminé), `unit` en retour ; 6 paramètres
+  maximum (`E0222` sinon, `kora explain E0222`). Effet `!ffi` obligatoire (`E0315`) ; nom en
+  conflit avec un builtin, un autre extern (`E0101`) ou une fonction Kora (`E0102`) refusé.
+- **Callbacks** : `fn_addr("nom")` (ABI Win64) — testés avec `qsort` (4 arguments),
+  `qsort_s` (5 arguments, callback `(ctx, a, b)`) et `bsearch_s` (6 arguments, idem).
+- **Exports d'`ucrtbase.dll` vérifiés** : `strlen`, `strcmp`, `atoi`, `toupper`, `malloc`,
+  `free`, `puts`, `qsort`, `qsort_s`, `bsearch_s`, `memcmp`, `memcpy`, `strtol`, `hypot`,
+  `exit`… oui ; `snprintf`, `sprintf`, `_snprintf` **non** (ils existent dans glibc, d'où le
+  test Linux `extern_c_six_args`). Pour formater côté Windows, utilisez l'interpolation Kora
+  ou une DLL qui exporte `snprintf` (ex. `msvcrt`/`libcmt` selon votre installation).
+- **VM** : l'appel échoue explicitement (`… (extern "C") n'est pas disponible dans la VM :
+  compilez en natif avec `kora build``), comme pour `win(...)`.
+- **Linux (`--target linux`)** : un extern fait passer l'ELF en mode dynamique
+  (`libc.so.6`/`libm.so.6`, `ld-linux`, GOT + trampolines ABI Win64 → SysV) ; sans extern,
+  l'ELF reste statique zéro libc. Les callbacks `fn_addr` restent réservés au PE.
+- **Ordre d'affichage** : `print` Kora est tamponné (vidé par `exit` / `fflush`), `puts` écrit
+  dans stdout via stdio ; ne pas mélanger les deux pour un ordre précis.

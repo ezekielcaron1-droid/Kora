@@ -151,6 +151,31 @@ fonctions Kora suivent l'ABI Windows x64 et peuvent être passées en callbacks 
 La liste complète est dans [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LANGAGE.md) et
 [docs/07-WIN32-FFI.md](docs/07-WIN32-FFI.md).
 
+### FFI C portable : `extern "C"`
+
+```kora
+extern "C" "ucrtbase.dll"
+    fn strlen(s: str) -> i64
+    fn malloc(n: i64) -> i64
+    fn free(p: i64)
+
+fn main() !io !ffi
+    let p = malloc(16)
+    mem_store8(p, 0, 72)
+    mem_store8(p, 1, 105)
+    mem_store8(p, 2, 0)
+    print(ptr_str(p))
+    print(strlen("bonjour"))
+    free(p)
+```
+
+Le PE32+ importe la vraie bibliothèque (`ucrtbase.dll` par défaut) ; sous Linux
+(`--target linux`), un programme qui déclare un `extern "C"` produit un ELF **dynamique**
+(`libc.so.6` / `libm.so.6`, trampolines ABI Win64 → SysV). Types acceptés : `i64`, `bool`,
+`str`, `unit`, 6 paramètres maximum (`E0222`), effet `!ffi` requis ; la VM refuse l'appel avec
+un message explicite. Détails : [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LANGAGE.md)
+§ 5 terdecies et [docs/07-WIN32-FFI.md](docs/07-WIN32-FFI.md) § 6.
+
 ## Ce que Kora sait faire (V0.4.0)
 
 | Domaine | Détail |
@@ -163,7 +188,7 @@ La liste complète est dans [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LAN
 | **Builtins** | `print`, `len`, `min`, `max`, `abs`, math (`sqrt`, `sin`, `cos`, `exp`, `ln`, `pow`…), `vec[T](n, val)` |
 | **Sûreté** | Bornes (y compris pour un `vec` passé en paramètre), division/modulo par zéro, `i64::MIN / -1` enveloppant comme la VM, allocation invalide, profondeur d'appel plafonnée à 10 000 (compteur natif, comme la VM), préconditions `requires` vérifiées à l'exécution : `Kora panic: ...`, code de sortie 101, **mêmes messages en natif et en VM** ; typage vérifié (`E0303`-`E0308`), effets (`E0312`-`E0315`) ; contrat détaillé dans [SECURITY.md](SECURITY.md) |
 | **Mémoire** | Pas de ramasse-miettes : `vec` / `table` libérés en fin de portée ou de bloc `region` (`VirtualFree`), tampon `stdout` de 16 Ko, helpers runtime émis seulement si utilisés |
-| **Natif** | x86-64 PE32+ sans CRT (Windows) et ELF64 sans libc (`--target linux`), allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 (cible Windows) |
+| **Natif** | x86-64 PE32+ sans CRT (Windows) et ELF64 sans libc (`--target linux`), allocation de registres Win64, inlining des fonctions pures, appels terminaux, propagation de constantes, 46 fonctions Win32 et FFI C portable `extern "C"` (cible Windows) ; ELF dynamique (`libc`/`libm`, trampolines ABI) avec `extern "C"` sous Linux |
 | **Outils** | `kora build`, `kora run` (VM à parité, y compris sur les panics), `kora check`, `kora cost`, `kora ast`, `kora fmt`, sortie `--json` pour les IA |
 
 ## Benchmarks
@@ -400,7 +425,7 @@ référence pour le PE32+.
 
 ```text
 kora build <file.kora> -o out.exe                     compile en PE32+ Windows x86-64 natif (0 CRT)
-kora build <file.kora> --target linux -o out          compile en ELF64 Linux x86-64 natif (0 libc)
+kora build <file.kora> --target linux -o out          compile en ELF64 Linux x86-64 natif (0 libc par défaut ; dynamique si extern "C")
                                                       (cible par défaut : windows sur hôte Windows, linux sinon ;
                                                        alias acceptés : win/pe/windows, elf/linux ; -o par défaut : a.exe / a.out)
 kora run   <file.kora>              exécute via la VM (mêmes résultats que le natif)
@@ -427,7 +452,7 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 | Document | Contenu |
 | :--- | :--- |
 | [docs/08-REFERENCE-LANGAGE.md](docs/08-REFERENCE-LANGAGE.md) | **Référence du langage implémenté** : grammaire, types, effets, builtins, Win32, CLI |
-| [docs/07-WIN32-FFI.md](docs/07-WIN32-FFI.md) | FFI Win32 : builtins `win`/`mem_*`/`fn_addr`/`ptr_str`, table d'imports multi-DLL, sous-système PE, structures Win32 |
+| [docs/07-WIN32-FFI.md](docs/07-WIN32-FFI.md) | FFI Win32 : builtins `win`/`mem_*`/`fn_addr`/`ptr_str`, table d'imports multi-DLL, sous-système PE, structures Win32, FFI C portable `extern "C"` (ucrtbase.dll) |
 | [docs/02-ARCHITECTURE-TECHNIQUE.md](docs/02-ARCHITECTURE-TECHNIQUE.md) | Pipeline du compilateur, backend x86-64/PE32+, VM |
 | [docs/06-BATTERIES-INCLUSES.md](docs/06-BATTERIES-INCLUSES.md) | Bibliothèques intégrées et parité natif/VM |
 | [docs/01-VISION-ET-OBJECTIFS.md](docs/01-VISION-ET-OBJECTIFS.md) · [03-DESIGN-SYNTAXE-ET-IA.md](docs/03-DESIGN-SYNTAXE-ET-IA.md) · [04-PLAN-ET-ROADMAP.md](docs/04-PLAN-ET-ROADMAP.md) · [05-DECISIONS-ET-QUESTIONS.md](docs/05-DECISIONS-ET-QUESTIONS.md) | Vision, design, roadmap et décisions (certaines propositions de la Phase 0 ne sont pas encore implémentées — la référence à jour est le doc 08) |
@@ -441,7 +466,8 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 
 - **Deux cibles natives x86-64** : Windows (PE32+, API Win32 `*A` ANSI, comportement par défaut
   sur hôte Windows) et Linux (`--target linux`, ELF64 zéro libc : syscalls directs via les shims
-  de `elf_linux.rs`, sans CRT ni `ld.so`). Sur Linux, la FFI Win32 (`win(...)`, user32/gdi32/
+  de `elf_linux.rs`, sans CRT ni `ld.so` ; si le programme déclare des `extern "C"`, l'ELF devient
+  dynamique (`libc.so.6`/`libm.so.6` + `ld-linux`)). Sur Linux, la FFI Win32 (`win(...)`, user32/gdi32/
   comdlg32, sous-système GUI) est **refusée à la compilation** ; `mem_alloc`/`mem_load*`/
   `mem_store*`/`fn_addr`/`ptr_str`, `env_get`, `arg_*`, `input`, fichiers, `now_ms`, `clock_ms`,
   `sleep_ms` et les builtins `print`/`str_*`/maths restent disponibles. Les arguments de ligne
@@ -450,6 +476,11 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
   La VM ne connaît pas non plus `env_get`, `input`, les builtins de fichiers ni `mem_*`/
   `now_ms`/`sleep_ms` (`kora run` renvoie une erreur explicite) : ces programmes s'exécutent
   en natif (PE32+ ou ELF).
+- **FFI C portable (`extern "C"`)** : `i64`, `bool`, `str`, `unit`, 6 paramètres maximum
+  (`E0222`), effet `!ffi` requis ; la VM refuse l'appel (`compilez en natif avec kora build`).
+  Callbacks `fn_addr` réservés au PE (ABI Win64) ; `snprintf`/`sprintf` ne sont pas exportés
+  par `ucrtbase.dll` ; sous ELF dynamique, l'ordre entre `print` et stdio C (`puts`) n'est pas
+  garanti.
 - **Backend natif** : les tables SoA et les champs de structure ne sont gérés que par le motif
   vectorisé `for p in table` avec `p.x += p.vx * 0.016 ; p.y += p.vy * 0.016`. Toute autre
   itération sur une table ou tout accès/écriture de champ hors de ce motif est **refusé à la

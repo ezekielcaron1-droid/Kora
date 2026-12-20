@@ -520,6 +520,122 @@ pub fn check(program: &Program) -> CheckReport {
         );
     }
 
+    // --- Fonctions C declarees `extern "C"` (FFI portable ; effet `!ffi` requis a l'appel) ---
+    let extern_ok = |t: &Type| matches!(t, Type::I64 | Type::Bool | Type::Str | Type::Unit);
+    let mut extern_names: HashSet<String> = HashSet::new();
+    for ex in &program.externs {
+        let mut bad = false;
+        if fns.contains_key(&ex.name) || extern_names.contains(&ex.name) {
+            diagnostics.push(Diagnostic {
+                code: "E0101",
+                severity: "error",
+                span: ex.span,
+                message: format!(
+                    "Fonction externe `{}` deja definie (fonction, builtin ou extern existant)",
+                    ex.name
+                ),
+                hint: Some(
+                    "Choisissez un nom unique : le nom Kora est aussi le symbole C recherche dans la bibliotheque."
+                        .to_string(),
+                ),
+                patch_line: None,
+                patch_with: None,
+            });
+            bad = true;
+        }
+        if !extern_ok(&ex.ret_ty) {
+            diagnostics.push(Diagnostic {
+                code: "E0222",
+                severity: "error",
+                span: ex.span,
+                message: format!(
+                    "Type de retour `{}` non supporte pour `extern \"C\"` (types acceptes : i64, bool, str, unit)",
+                    ex.ret_ty.to_kora()
+                ),
+                hint: Some(
+                    "Utilisez i64/bool/str/unit : flottants, tuples, structures, vec et slices ne sont pas supportes par la FFI C portable."
+                        .to_string(),
+                ),
+                patch_line: None,
+                patch_with: None,
+            });
+            bad = true;
+        }
+        for p in &ex.params {
+            if !extern_ok(&p.ty) {
+                diagnostics.push(Diagnostic {
+                    code: "E0222",
+                    severity: "error",
+                    span: p.span,
+                    message: format!(
+                        "Type `{}` du parametre `{}` non supporte pour `extern \"C\"` (types acceptes : i64, bool, str, unit)",
+                        p.ty.to_kora(),
+                        p.name
+                    ),
+                    hint: Some(
+                        "Utilisez i64/bool/str/unit : flottants, tuples, structures, vec et slices ne sont pas supportes par la FFI C portable."
+                            .to_string(),
+                    ),
+                    patch_line: None,
+                    patch_with: None,
+                });
+                bad = true;
+            }
+        }
+        let mut seen_params: HashSet<&str> = HashSet::new();
+        for p in &ex.params {
+            if !seen_params.insert(p.name.as_str()) {
+                diagnostics.push(Diagnostic {
+                    code: "E0101",
+                    severity: "error",
+                    span: p.span,
+                    message: format!(
+                        "Parametre `{}` duplique dans la fonction externe `{}`",
+                        p.name, ex.name
+                    ),
+                    hint: Some("Renommez l'un des parametres.".to_string()),
+                    patch_line: None,
+                    patch_with: None,
+                });
+                bad = true;
+            }
+        }
+        if ex.params.len() > 6 {
+            diagnostics.push(Diagnostic {
+                code: "E0222",
+                severity: "error",
+                span: ex.span,
+                message: format!(
+                    "Fonction externe `{}` : {} parametres (maximum 6)",
+                    ex.name,
+                    ex.params.len()
+                ),
+                hint: Some(
+                    "Regroupez les arguments dans une zone memoire (mem_alloc/mem_load/mem_store)."
+                        .to_string(),
+                ),
+                patch_line: None,
+                patch_with: None,
+            });
+            bad = true;
+        }
+        if !bad {
+            extern_names.insert(ex.name.clone());
+            fns.insert(
+                ex.name.clone(),
+                FnSig {
+                    params: ex
+                        .params
+                        .iter()
+                        .map(|p| (p.name.clone(), p.ty.clone(), false))
+                        .collect(),
+                    ret_ty: ex.ret_ty.clone(),
+                    effects: HashSet::from([Effect::Ffi]),
+                },
+            );
+        }
+    }
+
     for f in &program.functions {
         if f.effects.is_empty() {
             stats.pure_functions += 1;

@@ -348,6 +348,17 @@ struct Codegen<'a> {
     // Cible Linux (ELF x86-64) : l'IAT pointe sur les shims syscall du module
     // `elf_linux` et `win(...)` (FFI Win32) est refusé à la compilation.
     linux: bool,
+    // Fonctions declarees `extern "C"` (FFI C portable) : slot logique TOTAL_IMPORTS + i.
+    externs: Vec<ExternInfo>,
+}
+
+#[derive(Clone)]
+struct ExternInfo {
+    name: String,
+    dll: String,
+    nparams: usize,
+    ret_bool: bool,
+    ret_unit: bool,
 }
 
 impl<'a> Codegen<'a> {
@@ -360,6 +371,17 @@ impl<'a> Codegen<'a> {
         for f in &program.functions {
             fn_defs.insert(f.name.clone(), f);
         }
+        let externs: Vec<ExternInfo> = program
+            .externs
+            .iter()
+            .map(|e| ExternInfo {
+                name: e.name.clone(),
+                dll: e.lib.clone().unwrap_or_else(|| "ucrtbase.dll".to_string()),
+                nparams: e.params.len(),
+                ret_bool: matches!(e.ret_ty, Type::Bool),
+                ret_unit: matches!(e.ret_ty, Type::Unit),
+            })
+            .collect();
         Self {
             structs,
             fn_defs,
@@ -438,9 +460,66 @@ impl<'a> Codegen<'a> {
             const_ints: HashMap::new(),
             global_consts: HashMap::new(),
             uses_gui: false,
-            used_imports: vec![false; TOTAL_IMPORTS],
+            used_imports: vec![false; TOTAL_IMPORTS + externs.len()],
             linux,
+            externs,
         }
+    }
+
+    /// Appel d'une fonction declaree `extern "C"` (slot logique TOTAL_IMPORTS + idx).
+    /// Meme convention d'appel que `win(...)` cote Kora (Win64 : rcx/rdx/r8/r9 puis pile ;
+    /// cote ELF, le trampoline du module `elf_linux` traduit vers l'ABI SysV).
+    fn compile_extern_call(&mut self, idx: usize, args: &[Expr]) -> Result<(), String> {
+        let slot = TOTAL_IMPORTS + idx;
+        let ret_bool = self.externs[idx].ret_bool;
+        let ret_unit = self.externs[idx].ret_unit;
+        if args.len() > 4 {
+            self.max_outgoing_args = self.max_outgoing_args.max(args.len());
+        }
+        let mut arg_slots = Vec::with_capacity(args.len());
+        for a in args {
+            self.compile_expr(a)?;
+            let s = self.alloc_anon_slot();
+            self.emit_store_slot(s);
+            arg_slots.push(s);
+        }
+        for (i, s) in arg_slots.into_iter().enumerate() {
+            match i {
+                0 => {
+                    self.emit(&[0x48, 0x8B, 0x8D]); // mov rcx, [rbp+s]
+                    self.emit_i32(s);
+                }
+                1 => {
+                    self.emit(&[0x48, 0x8B, 0x95]); // mov rdx, [rbp+s]
+                    self.emit_i32(s);
+                }
+                2 => {
+                    self.emit(&[0x4C, 0x8B, 0x85]); // mov r8, [rbp+s]
+                    self.emit_i32(s);
+                }
+                3 => {
+                    self.emit(&[0x4C, 0x8B, 0x8D]); // mov r9, [rbp+s]
+                    self.emit_i32(s);
+                }
+                _ => {
+                    let rsp_off = 32i32 + ((i - 4) as i32) * 8;
+                    self.emit(&[0x48, 0x8B, 0x85]); // mov rax, [rbp+s]
+                    self.emit_i32(s);
+                    self.emit(&[0x48, 0x89, 0x84, 0x24]); // mov [rsp+rsp_off], rax
+                    self.emit_i32(rsp_off);
+                }
+            }
+        }
+        self.emit_call_iat(slot);
+        if ret_bool {
+            // Normalise le retour C (int non nul) en booleen Kora 0/1.
+            self.emit(&[0x48, 0x85, 0xC0]); // test rax, rax
+            self.emit(&[0x0F, 0x95, 0xC0]); // setne al
+            self.emit(&[0x0F, 0xB6, 0xC0]); // movzx eax, al
+        } else if ret_unit {
+            self.emit(&[0x48, 0x31, 0xC0]); // xor rax, rax
+        }
+        Ok(())
     }
 
     fn emit(&mut self, bytes: &[u8]) {
@@ -6001,6 +6080,11 @@ impl<'a> Codegen<'a> {
                     return Ok(());
                 }
 
+                // ---- FFI C portable : fonction declaree `extern "C"` ----
+                if let Some(ext_idx) = self.externs.iter().position(|e| e.name == *name) {
+                    return self.compile_extern_call(ext_idx, args);
+                }
+
                 // General inlining for small pure leaf helper functions
                 if self.try_inline_call(name, args)? {
                     return Ok(());
@@ -6994,28 +7078,105 @@ impl<'a> Codegen<'a> {
                 target: RelocTarget::BssOff(bss_off),
             });
         }
+        let next = self.externs.len();
         let text_base = ELF_TEXT_VADDR as usize;
+
+        if next == 0 {
+            // ---- ELF statique zero-libc (inchange : un seul PT_LOAD, ni libc ni ld.so)
+            let text_vsize = self.code.len();
+            let rdata_off = align_up(text_vsize, 16);
+            let rdata_vaddr = text_base + rdata_off;
+            let iat_bytes = TOTAL_IMPORTS * 8;
+            let str_pool_off = iat_bytes;
+            let rdata_len = iat_bytes + self.str_pool.len();
+            let bss_vaddr = rdata_vaddr + align_up(rdata_len.max(1), 16);
+
+            let mut iat = vec![0u64; TOTAL_IMPORTS];
+            for (slot, entry) in iat.iter_mut().enumerate() {
+                let off = if slot < shims.slot_offsets.len() {
+                    shims.slot_offsets[slot]
+                } else {
+                    shims.fallback_offset
+                };
+                *entry = ELF_TEXT_VADDR + off as u64;
+            }
+            // IAT ELF : une entree de 8 octets par slot, a l'offset `slot * 8` de `.rdata`.
+            let slot_iat: Vec<usize> = (0..TOTAL_IMPORTS).map(|i| i * 8).collect();
+            self.apply_relocs(text_base, rdata_vaddr, &slot_iat, str_pool_off, bss_vaddr)?;
+            return Ok(build_elf(&self.code, &iat, &self.str_pool, LINUX_BSS_SIZE));
+        }
+
+        // ---- ELF dynamique (extern "C") ----
+        // GOT : dyn_names[0] = "exit" (utilise par le slot 0), dyn_names[1..] = externs.
+        // Chaque slot extern de l'IAT pointe sur un trampoline ABI Win64 -> SysV qui saute
+        // vers l'emplacement GOT correspondant, rempli par ld.so (R_X86_64_GLOB_DAT).
+        let mut dyn_names: Vec<String> = Vec::with_capacity(next + 1);
+        dyn_names.push("exit".to_string());
+        for ex in &self.externs {
+            dyn_names.push(ex.name.clone());
+        }
+        let mut tramp_fixups: Vec<(usize, usize)> = Vec::new(); // (offset du disp32, index GOT)
+        let mut extern_tramp_offs: Vec<usize> = Vec::with_capacity(next);
+
+        // Trampoline de sortie : mov edi, ecx ; jmp [rip+disp32] -> libc exit (vide les tampons stdio)
+        let exit_tramp_off = self.code.len();
+        self.emit(&[0x89, 0xCF]);
+        self.emit(&[0xFF, 0x25]);
+        tramp_fixups.push((self.code.len(), 0));
+        self.emit_i32(0);
+
+        let extern_nparams: Vec<usize> = self.externs.iter().map(|e| e.nparams).collect();
+        for (i, &nparams) in extern_nparams.iter().enumerate() {
+            extern_tramp_offs.push(self.code.len());
+            emit_abi_trampoline(&mut self.code, nparams);
+            self.emit(&[0xFF, 0x25]); // jmp qword ptr [rip+disp32]
+            tramp_fixups.push((self.code.len(), i + 1));
+            self.emit_i32(0);
+        }
+
         let text_vsize = self.code.len();
         let rdata_off = align_up(text_vsize, 16);
         let rdata_vaddr = text_base + rdata_off;
-        let iat_bytes = TOTAL_IMPORTS * 8;
-        let str_pool_off = iat_bytes;
-        let rdata_len = iat_bytes + self.str_pool.len();
+        let nslots = TOTAL_IMPORTS + next;
+        let iat_bytes = nslots * 8;
+        let got_bytes = dyn_names.len() * 8;
+        let str_pool_off = iat_bytes + got_bytes;
+        let rdata_len = str_pool_off + self.str_pool.len();
         let bss_vaddr = rdata_vaddr + align_up(rdata_len.max(1), 16);
 
-        let mut iat = vec![0u64; TOTAL_IMPORTS];
-        for (slot, entry) in iat.iter_mut().enumerate() {
-            let off = if slot < shims.slot_offsets.len() {
-                shims.slot_offsets[slot]
-            } else {
-                shims.fallback_offset
-            };
-            *entry = ELF_TEXT_VADDR + off as u64;
+        // Patch des trampolines : cible = GOT[k] dans .rdata (meme image, base annulee).
+        for &(disp_off, got_idx) in &tramp_fixups {
+            let next_insn = disp_off + 4;
+            let target = rdata_off + iat_bytes + got_idx * 8;
+            let disp = (target as i64 - next_insn as i64) as i32;
+            self.code[disp_off..disp_off + 4].copy_from_slice(&disp.to_le_bytes());
         }
-        // IAT ELF : une entrée de 8 octets par slot, à l'offset `slot * 8` de `.rdata`.
-        let slot_iat: Vec<usize> = (0..TOTAL_IMPORTS).map(|i| i * 8).collect();
+
+        let mut iat = vec![0u64; nslots];
+        for (slot, entry) in iat.iter_mut().enumerate() {
+            if slot == 0 {
+                *entry = ELF_TEXT_VADDR + exit_tramp_off as u64;
+            } else if slot < TOTAL_IMPORTS {
+                let off = if slot < shims.slot_offsets.len() {
+                    shims.slot_offsets[slot]
+                } else {
+                    shims.fallback_offset
+                };
+                *entry = ELF_TEXT_VADDR + off as u64;
+            } else {
+                *entry = ELF_TEXT_VADDR + extern_tramp_offs[slot - TOTAL_IMPORTS] as u64;
+            }
+        }
+        let slot_iat: Vec<usize> = (0..nslots).map(|i| i * 8).collect();
         self.apply_relocs(text_base, rdata_vaddr, &slot_iat, str_pool_off, bss_vaddr)?;
-        Ok(build_elf(&self.code, &iat, &self.str_pool, LINUX_BSS_SIZE))
+        Ok(build_elf_dynamic(
+            &self.code,
+            &iat,
+            &self.str_pool,
+            LINUX_BSS_SIZE,
+            iat_bytes,
+            &dyn_names,
+        ))
     }
 
     fn build_pe(mut self) -> Result<Vec<u8>, String> {
@@ -7038,17 +7199,39 @@ impl<'a> Codegen<'a> {
             (b"gdi32.dll\0", &GDI32_IMPORTS, GDI32_SLOT0, false),
             (b"comdlg32.dll\0", &COMDLG32_IMPORTS, COMDLG32_SLOT0, false),
         ];
-        let mut active: Vec<(&[u8], Vec<(usize, &str)>)> = Vec::new();
+        let mut active: Vec<(&[u8], Vec<(usize, String)>)> = Vec::new();
         for (dll_name, names, slot0, always) in dlls.iter() {
-            let used: Vec<(usize, &str)> = names
+            let used: Vec<(usize, String)> = names
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| self.used_imports[slot0 + i])
-                .map(|(i, n)| (slot0 + i, *n))
+                .map(|(i, n)| (slot0 + i, n.to_string()))
                 .collect();
             if *always || !used.is_empty() {
                 active.push((*dll_name, used));
             }
+        }
+        // Fonctions `extern "C"` : slot logique TOTAL_IMPORTS + i ; un descripteur d'import
+        // par DLL citee (les DLL deja utilisees par win(...) gardent leur descripteur).
+        let mut ext_dll_names: Vec<Vec<u8>> = Vec::new();
+        let mut ext_groups: Vec<(usize, Vec<(usize, String)>)> = Vec::new();
+        for (i, ex) in self.externs.iter().enumerate() {
+            if !self.used_imports[TOTAL_IMPORTS + i] {
+                continue;
+            }
+            let dll_z = format!("{}\0", ex.dll).into_bytes();
+            let g = match ext_dll_names.iter().position(|b| *b == dll_z) {
+                Some(g) => g,
+                None => {
+                    ext_dll_names.push(dll_z);
+                    ext_groups.push((ext_dll_names.len() - 1, Vec::new()));
+                    ext_dll_names.len() - 1
+                }
+            };
+            ext_groups[g].1.push((TOTAL_IMPORTS + i, ex.name.clone()));
+        }
+        for (g, used) in ext_groups {
+            active.push((ext_dll_names[g].as_slice(), used));
         }
 
         let mut rdata: Vec<u8> = Vec::with_capacity(2048);
@@ -7059,7 +7242,7 @@ impl<'a> Codegen<'a> {
         let iat_off = ilt_base + total_thunks;
         rdata.resize(iat_off + total_thunks, 0);
 
-        let mut slot_iat = vec![0usize; TOTAL_IMPORTS]; // slot logique -> offset IAT dans .rdata
+        let mut slot_iat = vec![0usize; TOTAL_IMPORTS + self.externs.len()]; // slot logique -> offset IAT dans .rdata
         let mut ilt_cursor = ilt_base;
         let mut iat_cursor = iat_off;
         let mut desc_off = idt_off;

@@ -2,6 +2,36 @@ use crate::ast::*;
 
 pub fn format_program(program: &Program) -> String {
     let mut out = String::new();
+    // Fonctions `extern "C"` : blocs regroupes par bibliotheque (ordre d'apparition).
+    let mut ei = 0usize;
+    while ei < program.externs.len() {
+        let lib = program.externs[ei].lib.clone();
+        out.push_str("extern \"C\"");
+        if let Some(l) = &lib {
+            out.push_str(&format!(" \"{}\"", l));
+        }
+        out.push('\n');
+        while ei < program.externs.len() && program.externs[ei].lib == lib {
+            let ex = &program.externs[ei];
+            let ps: Vec<String> = ex
+                .params
+                .iter()
+                .map(|p| format!("{}: {}", p.name, p.ty.to_kora()))
+                .collect();
+            if matches!(ex.ret_ty, Type::Unit) {
+                out.push_str(&format!("    fn {}({})\n", ex.name, ps.join(", ")));
+            } else {
+                out.push_str(&format!(
+                    "    fn {}({}) -> {}\n",
+                    ex.name,
+                    ps.join(", "),
+                    ex.ret_ty.to_kora()
+                ));
+            }
+            ei += 1;
+        }
+        out.push('\n');
+    }
     for e in &program.enums {
         out.push_str(&format!("enum {}\n", e.name));
         for v in &e.variants {
