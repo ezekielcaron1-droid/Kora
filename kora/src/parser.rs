@@ -224,6 +224,20 @@ impl Parser {
     fn parse_fn(&mut self) -> Result<FnDef, ParseError> {
         let kw = self.expect(&TokenKind::Fn, "`fn`")?;
         let (name, _) = self.expect_ident("nom de fonction")?;
+        let mut type_params = Vec::new();
+        if matches!(self.peek_kind(), TokenKind::LBracket) {
+            self.advance();
+            while !matches!(self.peek_kind(), TokenKind::RBracket | TokenKind::Eof) {
+                let (tp, _) = self.expect_ident("paramètre de type")?;
+                type_params.push(tp);
+                if matches!(self.peek_kind(), TokenKind::Comma) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RBracket, "`]`")?;
+        }
         self.expect(&TokenKind::LParen, "`(`")?;
 
         let mut params = Vec::new();
@@ -306,6 +320,7 @@ impl Parser {
 
         Ok(FnDef {
             name,
+            type_params,
             params,
             ret_ty,
             effects,

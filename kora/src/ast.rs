@@ -138,6 +138,7 @@ pub struct Param {
 #[derive(Debug, Clone)]
 pub struct FnDef {
     pub name: String,
+    pub type_params: Vec<String>,
     pub params: Vec<Param>,
     pub ret_ty: Type,
     pub effects: Vec<Effect>,

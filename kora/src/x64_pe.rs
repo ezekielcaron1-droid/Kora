@@ -7632,6 +7632,13 @@ pub fn compile_to_elf(program: &Program) -> Result<Vec<u8>, String> {
 }
 
 fn compile_native(program: &Program, linux: bool) -> Result<Vec<u8>, String> {
+    if let Some(f) = program.functions.iter().find(|f| !f.type_params.is_empty()) {
+        return Err(format!(
+            "fonction générique `{}[{}]` : non supportée par le backend natif (utilisez `kora run`)",
+            f.name,
+            f.type_params.join(", ")
+        ));
+    }
     let mut cg = Codegen::new(program, linux);
     cg.emit_entry_stub();
     cg.emit_flush_stdout_helper();

@@ -458,7 +458,8 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
   nativement (PE32+ et ELF64) pour les `vec[i64]`, `vec[f64]` et les `vec` rétrécis u8.
 - Enums, `match`, `Option` et `Result` passent par la VM (`kora run`) : le backend natif les
   refuse explicitement pour l'instant. `import "chemin.kora"` est supporté (modules fusionnés,
-  imports relatifs/imbriqués). Les génériques et les closures ne sont pas implémentés. Pas de
+  imports relatifs/imbriqués). Les génériques de fonctions (`fn id[T](x: T) -> T`, inférence aux appels) existent en VM ;
+  le backend natif les refuse explicitement. Les closures ne sont pas implémentées. Pas de
   `f64` vectorisé (SIMD).
 - Chaînes et entrées en **ANSI** : les caractères hors page de code ANSI ne sont pas gérés
   (pas encore d'API Win32 Unicode `*W`). Les chaînes ne sont jamais libérées.
@@ -474,7 +475,7 @@ kora fmt   <file.kora>              formate en syntaxe canonique (stdout)
 
 ## Feuille de route
 
-- Enums/`match`/`Option`/`Result` dans le backend natif (VM seulement aujourd'hui), génériques, closures.
+- Enums/`match`/`Option`/`Result` et génériques dans le backend natif (VM seulement aujourd'hui), closures.
 - Modules avec espace de noms et visibilité (`pub`).
 - Support natif générique des tables/structures (au-delà du motif particules).
 - SIMD / vectorisation des boucles signalées par `kora cost`.

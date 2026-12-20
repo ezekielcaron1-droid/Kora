@@ -113,6 +113,27 @@ fn area(s: Shape) -> i64
 - Le backend natif refuse `match` et les constructions d'enum par une erreur `backend natif`
   explicite : ces programmes s'exécutent en VM (`kora run`).
 
+## 5 ter. Génériques (premier jet)
+
+```kora
+fn id[T](x: T) -> T
+    return x
+
+fn max_gen[T](a: T, b: T) -> T
+    if a > b
+        return a
+    return b
+```
+
+- Les paramètres de type se déclarent entre crochets après le nom : `fn nom[T, U](...)`.
+- Ils s'utilisent comme n'importe quel type dans les paramètres et le type de retour.
+- Le vérificateur **infère** `T` à partir des types réels des arguments au moment de l'appel
+  (`id(42)` donne `i64`, `id("x")` donne `str`, `id(1.5)` donne `f64`). Un argument
+  incompatible avec l'inférence déclenche `E0307`.
+- Limites actuelles : pas de génériques sur les `type`/`enum`, pas de paramètres de type
+  imbriqués (`vec[T]`), pas de contraintes explicites ; le backend natif refuse les fonctions
+  génériques par une erreur `backend natif` explicite (exécution en VM uniquement).
+
 ## 6. Fonctions, paramètres et effets
 
 ```kora
@@ -384,7 +405,8 @@ kora build <fichier.kora> [--target windows|linux] [-o sortie]
 - Pas de `vec` redimensionnables, pas de `map`/`dict`, pas de `str_split`.
 - Pas de grands entiers, pas de conversion `f64` ↔ `str`.
 - Pas d'opérateurs composés `%= &= |= ^= <<= >>=`.
-- Pas de génériques, closures, méthodes (`s.upper()`), `async`.
+- Pas de génériques de structures/enums ni de closures, méthodes (`s.upper()`), `async`.
+- Génériques de fonctions : premier jet en VM (`fn id[T](x: T) -> T`), refusés en natif.
 - Enums, `match`, `Option`/`Result` et `import` existent (section 5 bis) ; le backend natif
   refuse encore `match` et les enums (`backend natif`), ils s'exécutent en VM.
 - `i64` enveloppant sans piège ; `i64::MIN / -1` enveloppe comme la VM (voir `SECURITY.md`).

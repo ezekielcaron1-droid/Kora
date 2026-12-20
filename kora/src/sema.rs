@@ -556,6 +556,13 @@ pub fn check(program: &Program) -> CheckReport {
         );
     }
 
+    let mut generic_fns: HashMap<String, Vec<String>> = HashMap::new();
+    for f in &program.functions {
+        if !f.type_params.is_empty() {
+            generic_fns.insert(f.name.clone(), f.type_params.clone());
+        }
+    }
+
     if !fns.contains_key("main") {
         diagnostics.push(Diagnostic {
             code: "W0001",
@@ -582,6 +589,7 @@ pub fn check(program: &Program) -> CheckReport {
             structs: &structs,
             enums: &enums,
             fns: &fns,
+            generic_fns: &generic_fns,
             ret_ty: &f.ret_ty,
             diagnostics: &mut diagnostics,
             stats: &mut stats,
@@ -626,6 +634,7 @@ struct FnCtx<'a> {
     structs: &'a HashMap<String, &'a StructDef>,
     enums: &'a HashMap<String, &'a EnumDef>,
     fns: &'a HashMap<String, FnSig>,
+    generic_fns: &'a HashMap<String, Vec<String>>,
     ret_ty: &'a Type,
     diagnostics: &'a mut Vec<Diagnostic>,
     stats: &'a mut CostStats,
@@ -1205,6 +1214,17 @@ impl<'a> FnCtx<'a> {
                 match self.fns.get(name) {
                     Some(sig) => {
                         let variadic = name == "print" || name == "win";
+                        let generic_params = self.generic_fns.get(name);
+                        let mut subst: HashMap<String, Type> = HashMap::new();
+                        if let Some(tps) = generic_params {
+                            for ((_, pty, _), aty) in sig.params.iter().zip(arg_tys.iter()) {
+                                if let Type::Named(n) = pty {
+                                    if tps.contains(n) {
+                                        subst.entry(n.clone()).or_insert_with(|| aty.clone());
+                                    }
+                                }
+                            }
+                        }
                         if !variadic && sig.params.len() != args.len() {
                             self.diagnostics.push(Diagnostic {
                                 code: "E0301",
@@ -1225,7 +1245,13 @@ impl<'a> FnCtx<'a> {
                             for (i, ((pname, pty, _), aty)) in
                                 sig.params.iter().zip(arg_tys.iter()).enumerate()
                             {
-                                if !type_compatible(pty, aty) {
+                                let effective_pty = match (generic_params, pty) {
+                                    (Some(tps), Type::Named(n)) if tps.contains(n) => {
+                                        subst.get(n).cloned().unwrap_or(Type::Unknown)
+                                    }
+                                    _ => pty.clone(),
+                                };
+                                if !type_compatible(&effective_pty, aty) {
                                     self.diagnostics.push(Diagnostic {
                                         code: "E0307",
                                         severity: "error",
@@ -1269,7 +1295,12 @@ impl<'a> FnCtx<'a> {
                                 &format!("appel FFI non sûr à `{}`", name),
                             );
                         }
-                        sig.ret_ty.clone()
+                        match (generic_params, &sig.ret_ty) {
+                            (Some(tps), Type::Named(n)) if tps.contains(n) => {
+                                subst.get(n).cloned().unwrap_or(Type::Unknown)
+                            }
+                            _ => sig.ret_ty.clone(),
+                        }
                     }
                     None => {
                         self.diagnostics.push(Diagnostic {

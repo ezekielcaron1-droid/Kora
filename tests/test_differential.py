@@ -72,6 +72,11 @@ NATIVE_UNSUPPORTED = [
         'enum Shape\n    Circle(i64)\n    Empty\nfn area(s: Shape) -> i64\n    match s\n        Shape.Circle(r)\n            return 3 * r * r\n        Shape.Empty\n            return 0\n    return -1\nfn get(x: i64) -> Option\n    if x == 1\n        return Option.Some(5)\n    return Option.None\nfn main() !io\n    print(area(Shape.Circle(2)))\n    let o = get(0)\n    match o\n        Option.Some(v)\n            print(v)\n        Option.None\n            print(-1)\n',
         "12\n-1",
     ),
+    (
+        "native_rejects_generic",
+        'fn id[T](x: T) -> T\n    return x\nfn first[T](a: T, b: T) -> T\n    return a\nfn max_gen[T](a: T, b: T) -> T\n    if a > b\n        return a\n    return b\nfn main() !io\n    print(id(42))\n    print(id("hello"))\n    print(max_gen(3, 8))\n    print(max_gen("a", "z"))\n',
+        "42\nhello\n8\nz",
+    ),
 ]
 
 # Arguments CLI par fichier du depot (en plus du chemin du programme)

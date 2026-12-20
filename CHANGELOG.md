@@ -54,6 +54,16 @@ dans ROADMAP.md.
 - **Backend natif** : refuse explicitement `match` et les enums (`backend natif`, VM seulement
   pour l'instant). Nouveau cas différentiel `native_rejects_enum_match`.
 
+### Génériques de fonctions (premier jet, VM)
+- Syntaxe `fn nom[T, U](x: T) -> T` ; paramètres de type utilisables comme types.
+- Inférence aux appels : `T` est résolu depuis les types réels des arguments ; le type de
+  retour est substitué (`id(42)` -> `i64`, `id("x")` -> `str`, `id(1.5)` -> `f64`).
+- `E0307` si un argument contredit l'inférence (`first(7, "x")`).
+- `kora fmt` restitue `[T, U]`. Backend natif : refus explicite (`backend natif`), VM
+  uniquement pour l'instant. Cas différentiel `native_rejects_generic`.
+- Limites : pas de génériques de `type`/`enum`, pas de types composés (`vec[T]`), pas de
+  contraintes ; les opérateurs ne sont pas polymorphes au-delà de ce que la VM accepte.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.

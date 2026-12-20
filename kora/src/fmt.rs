@@ -25,7 +25,11 @@ pub fn format_program(program: &Program) -> String {
         if i > 0 {
             out.push('\n');
         }
-        out.push_str(&format!("fn {}(", f.name));
+        out.push_str(&format!("fn {}", f.name));
+        if !f.type_params.is_empty() {
+            out.push_str(&format!("[{}]", f.type_params.join(", ")));
+        }
+        out.push('(');
         for (pi, p) in f.params.iter().enumerate() {
             if pi > 0 {
                 out.push_str(", ");
