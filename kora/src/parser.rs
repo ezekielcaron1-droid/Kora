@@ -865,6 +865,106 @@ impl Parser {
         }
     }
 
+    /// Chaine litterale ou interpolee : `"a {expr} b"`. Dans une chaine contenant `{` ou `}`,
+    /// `{{` et `}}` produisent une accolade litterale. Chaque `{expr}` est tokenise et analyse
+    /// comme une expression ordinaire ; les colonnes sont recalees sur la position dans la ligne.
+    fn parse_interp_string(&mut self, s: String, span: Span) -> Result<Expr, ParseError> {
+        if !s.contains('{') && !s.contains('}') {
+            return Ok(Expr::Str(s, span));
+        }
+        let chars: Vec<char> = s.chars().collect();
+        let mut parts: Vec<InterpPart> = Vec::new();
+        let mut lit = String::new();
+        let mut i = 0usize;
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '{' {
+                if i + 1 < chars.len() && chars[i + 1] == '{' {
+                    lit.push('{');
+                    i += 2;
+                    continue;
+                }
+                let mut depth = 1usize;
+                let mut j = i + 1;
+                while j < chars.len() {
+                    if chars[j] == '{' {
+                        depth += 1;
+                    } else if chars[j] == '}' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                if depth != 0 {
+                    return Err(ParseError {
+                        message: "Accolade `{` non fermee dans une chaine interpolee".to_string(),
+                        span,
+                    });
+                }
+                let inner: String = chars[i + 1..j].iter().collect();
+                if inner.trim().is_empty() {
+                    return Err(ParseError {
+                        message: "Interpolation vide `{}` : ecrivez `{{}}` pour des accolades litterales".to_string(),
+                        span,
+                    });
+                }
+                if !lit.is_empty() {
+                    parts.push(InterpPart::Lit(std::mem::take(&mut lit)));
+                }
+                let mut toks = crate::lexer::tokenize(&inner).map_err(|e| ParseError {
+                    message: format!("Interpolation invalide `{{{}}}` : {}", inner, e.message),
+                    span,
+                })?;
+                let shift = span.col + i + 1;
+                for t in toks.iter_mut() {
+                    if t.span.line == 1 {
+                        t.span.col += shift;
+                        t.span.end_col += shift;
+                    } else {
+                        t.span.line += span.line - 1;
+                    }
+                }
+                let mut sub = Parser::new(toks);
+                sub.skip_newlines();
+                let e = sub.parse_expr().map_err(|e| ParseError {
+                    message: format!("Interpolation invalide `{{{}}}` : {}", inner, e.message),
+                    span,
+                })?;
+                sub.skip_newlines();
+                if !matches!(sub.peek_kind(), TokenKind::Eof) {
+                    return Err(ParseError {
+                        message: format!(
+                            "Interpolation invalide `{{{}}}` : expression mal terminee",
+                            inner
+                        ),
+                        span,
+                    });
+                }
+                parts.push(InterpPart::Expr(e));
+                i = j + 1;
+            } else if c == '}' {
+                if i + 1 < chars.len() && chars[i + 1] == '}' {
+                    lit.push('}');
+                    i += 2;
+                    continue;
+                }
+                return Err(ParseError {
+                    message: "Accolade `}` sans `{` dans une chaine interpolee (ecrivez `}}`)".to_string(),
+                    span,
+                });
+            } else {
+                lit.push(c);
+                i += 1;
+            }
+        }
+        if !lit.is_empty() {
+            parts.push(InterpPart::Lit(lit));
+        }
+        Ok(Expr::Interp { parts, span })
+    }
+
     fn parse_expr(&mut self) -> Result<Expr, ParseError> {
         if self.expr_depth >= MAX_EXPR_DEPTH {
             return Err(ParseError {
@@ -1235,7 +1335,7 @@ impl Parser {
             }
             TokenKind::Str(s) => {
                 let tok = self.advance();
-                Ok(Expr::Str(s, tok.span))
+                self.parse_interp_string(s, tok.span)
             }
             TokenKind::Pipe => {
                 let tok = self.advance();

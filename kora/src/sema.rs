@@ -1694,6 +1694,14 @@ impl<'a> FnCtx<'a> {
                 let _ = self.check_expr(body, &env2);
                 Type::Unknown
             }
+            Expr::Interp { parts, .. } => {
+                for p in parts {
+                    if let InterpPart::Expr(e) = p {
+                        let _ = self.check_expr(e, env);
+                    }
+                }
+                Type::Str
+            }
             Expr::Tuple { elems, .. } => {
                 let mut tys = Vec::new();
                 for e in elems {
@@ -2024,6 +2032,7 @@ fn expr_has_io(expr: &Expr) -> bool {
         Expr::Tuple { elems, .. } => elems.iter().any(expr_has_io),
         Expr::Slice { obj, start, end, .. } => expr_has_io(obj) || expr_has_io(start) || expr_has_io(end),
         Expr::Lambda { body, .. } => expr_has_io(body),
+        Expr::Interp { parts, .. } => parts.iter().any(|p| matches!(p, InterpPart::Expr(e) if expr_has_io(e))),
         Expr::Field { obj, .. } => expr_has_io(obj),
         Expr::Index { obj, index, .. } => expr_has_io(obj) || expr_has_io(index),
         Expr::TableNew { count, .. } => expr_has_io(count),

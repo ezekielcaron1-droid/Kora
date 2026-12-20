@@ -270,6 +270,12 @@ pub enum AssignOp {
 }
 
 #[derive(Debug, Clone)]
+pub enum InterpPart {
+    Lit(String),
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone)]
 pub enum Expr {
     Int(i64, Span),
     Float(f64, Span),
@@ -310,6 +316,10 @@ pub enum Expr {
     Lambda {
         params: Vec<String>,
         body: Box<Expr>,
+        span: Span,
+    },
+    Interp {
+        parts: Vec<InterpPart>,
         span: Span,
     },
     Slice {
@@ -363,6 +373,7 @@ impl Expr {
             | Expr::Tuple { span: s, .. }
             | Expr::Slice { span: s, .. }
             | Expr::Lambda { span: s, .. }
+            | Expr::Interp { span: s, .. }
             | Expr::Index { span: s, .. }
             | Expr::Cast { span: s, .. }
             | Expr::TableNew { span: s, .. }

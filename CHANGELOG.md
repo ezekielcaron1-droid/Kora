@@ -168,6 +168,17 @@ dans ROADMAP.md.
 - Backend natif : refus explicite (`backend natif`) ; cas différentiel
   `native_rejects_destructure`. Limites : pas de motif imbriqué ni d'affectation `(a, b) =`.
 
+### Interpolation de chaînes (VM ; rejet natif explicite)
+- `"bonjour {nom} x{2 + 3}"` : toute expression (variable, calcul, appel, `t.0`, `p.x`,
+  `v[i]`, `as`, méthode de chaîne...) est affichée comme avec `print` ; accolades littérales
+  `{{` et `}}` ; une chaîne sans accolades reste inchangée.
+- Erreurs de syntaxe dédiées (`{` non fermée, `}` isolée, `{}` vide, expression interne
+  invalide) ; les diagnostics à l'intérieur d'une interpolation pointent sur la bonne colonne.
+- Pureté : une interpolation n'exige `!io` que si une expression interne le fait (`E0312`).
+- `kora fmt` restitue l'interpolation à l'identique (accolades littérales doublées) ; sortie
+  ré-exécutable.
+- Backend natif : refus explicite (`backend natif`) ; cas différentiel `native_rejects_interp`.
+
 ### Reporté (ROADMAP.md, prochaines versions)
 - Génériques, enums + `match`, `Option`/`Result`, modules/imports, closures, slices.
 - FFI C portable (`extern "C"` / `ccall`) sur Linux et Windows.

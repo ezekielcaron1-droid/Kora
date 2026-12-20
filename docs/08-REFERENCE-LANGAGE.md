@@ -431,6 +431,48 @@ fn main() !io
   (`let (a, (b, c)) = ...` est refuse au parsing), pas de `let (a, b) = ...` comme cible
   d'affectation (`(a, b) = ...`), pas de `for (a, b) in ...`.
 
+## 5 duodecies. Interpolation de chaînes
+
+```kora
+fn add(a: i64, b: i64) -> i64
+    return a + b
+
+fn main() !io
+    let nom = "Kora"
+    let n = 3
+    let t = (7, 8)
+    let p = Point { x: 1, y: 2 }
+    print("bonjour {nom} x{n}")                  # bonjour Kora x3
+    print("somme = {2 + 3 * 4} appel {add(n, 4)}") # somme = 14 appel 7
+    print("tuple {t.0} {t.1} point {p.x} {p.y}") # tuple 7 8 point 1 2
+    print("accolades {{x}} et {nom}")            # accolades {x} et Kora
+    print("{str_upper(nom)}!")                   # KORA!
+```
+
+- Dans une chaîne, `{expression}` est remplacé par la valeur de l'expression, affichée comme
+  avec `print` (entiers, flottants `1.500000`, booléens `1`/`0`, chaînes telles quelles,
+  tuples `(a, b)`, structures `Point { x: 10, y: 9 }`, closures `<closure>`). L'expression
+  peut être une variable, un calcul, un appel de fonction, un accès `t.0`, `p.x`, une
+  méthode de chaîne (`str_upper`, `str_slice`, ...), un `as`, un index `v[i]`, etc. ; elle
+  peut référencer les variables locales (et les constantes) en portée.
+- `{{` et `}}` produisent une accolade littérale `{` et `}` dans le texte. Pour cette
+  raison, dans une chaîne interpolée, une accolade isolée doit être doublée : `"a } b"` est
+  refusé (« Accolade `}` sans `{` »), il faut écrire `"a }} b"`.
+- Une chaîne sans `{` ni `}` reste une chaîne ordinaire (aucun changement).
+- Erreurs de syntaxe (au parsing, sur la chaîne) : `{` non fermée, `}` isolée, `{}` vide,
+  expression interne invalide (`{1 +}`) ou mal terminée (`{x y}`). Les erreurs de
+  vérification à l'intérieur d'une interpolation (variable inconnue `E0202`, type,
+  fonction inconnue `E0302`, ...) pointent sur la bonne colonne de la ligne.
+- Une interpolation est **pure** (comme la concaténation) ; seule une expression interne
+  `!io` (ex. `{clock_ms()}`) impose l'effet `!io` à la fonction englobante (`E0312`).
+- `kora fmt` restitue exactement `"texte {expr} texte"` avec les accolades littérales
+  doublées ; la sortie reste exécutable.
+- **Backend natif** : refus explicite (`chaine interpolee ... : non supporte par le backend
+  natif (utilisez kora run)`), cas différentiel `native_rejects_interp`.
+- Limites : pas de spécificateur de format (`{x:.2}`) ; interpolation imbriquée
+  (`"{"a {b}"}"`) non prise en charge de façon garantie ; `fmt` n'échappe pas les caractères
+  de contrôle dans les littéraux (comme pour les chaînes ordinaires).
+
 ## 5 bis. Enums, `match`, `Option` et `Result`
 
 ```kora

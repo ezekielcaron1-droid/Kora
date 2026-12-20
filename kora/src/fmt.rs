@@ -336,6 +336,25 @@ fn fmt_expr(expr: &Expr) -> String {
         }
         Expr::Bool(b, _) => b.to_string(),
         Expr::Str(s, _) => format!("\"{}\"", s),
+        Expr::Interp { parts, .. } => {
+            let mut out = String::from("\"");
+            for p in parts {
+                match p {
+                    InterpPart::Lit(l) => {
+                        for c in l.chars() {
+                            match c {
+                                '{' => out.push_str("{{"),
+                                '}' => out.push_str("}}"),
+                                _ => out.push(c),
+                            }
+                        }
+                    }
+                    InterpPart::Expr(e) => out.push_str(&format!("{{{}}}", fmt_expr(e))),
+                }
+            }
+            out.push('"');
+            out
+        }
         Expr::Var(n, _) => n.clone(),
         Expr::Unary { op, rhs, .. } => match op {
             UnOp::Neg => format!("-{}", fmt_expr(rhs)),

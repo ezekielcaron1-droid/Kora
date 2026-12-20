@@ -120,6 +120,11 @@ NATIVE_UNSUPPORTED = [
         'fn divmod(a: i64, b: i64) -> (i64, i64)\n    return (a / b, a % b)\n\nfn main() !io\n    let (q, r) = divmod(17, 5)\n    print(q)\n    print(r)\n    let (x, mut y) = (1, 2)\n    y = y + 10\n    print(x + y)\n    let (mut a, mut b) = (3, 4)\n    a = a * b\n    print(a)\n',
         "3\n2\n13\n12",
     ),
+    (
+        "native_rejects_interp",
+        'type Point\n    x: i64\n    y: i64\n\nfn add(a: i64, b: i64) -> i64\n    return a + b\n\nfn main() !io\n    let nom = "Kora"\n    let n = 3\n    let t = (7, 8)\n    let p = Point { x: 1, y: 2 }\n    print("bonjour {nom} x{n} {2 + 3 * 4} {add(n, 4)}")\n    print("tuple {t.0} {t.1} point {p.x} {p.y}")\n    print("accolades {{x}} et {nom}")\n    print("{str_upper(nom)}!")\n',
+        "bonjour Kora x3 14 7\ntuple 7 8 point 1 2\naccolades {x} et Kora\nKORA!",
+    ),
 ]
 
 # Arguments CLI par fichier du depot (en plus du chemin du programme)

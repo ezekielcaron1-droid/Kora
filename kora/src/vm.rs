@@ -1073,6 +1073,19 @@ impl<'a> Vm<'a> {
             Expr::Float(v, _) => Ok(Value::Float(*v)),
             Expr::Bool(b, _) => Ok(Value::Bool(*b)),
             Expr::Str(s, _) => Ok(Value::Str(s.clone())),
+            Expr::Interp { parts, .. } => {
+                let mut out = String::new();
+                for p in parts {
+                    match p {
+                        InterpPart::Lit(l) => out.push_str(l),
+                        InterpPart::Expr(e) => {
+                            let v = self.eval_expr(e, env)?;
+                            out.push_str(&v.to_display());
+                        }
+                    }
+                }
+                Ok(Value::Str(out))
+            }
             Expr::Var(name, _) => Ok(env
                 .get(name)
                 .cloned()

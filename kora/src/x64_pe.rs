@@ -6128,6 +6128,11 @@ impl<'a> Codegen<'a> {
                     enum_name
                 ));
             }
+            Expr::Interp { .. } => {
+                return Err(
+                    "chaine interpolee `\"a {x}\"` : non supporte par le backend natif (utilisez `kora run`)".to_string(),
+                );
+            }
             Expr::Lambda { .. } => {
                 return Err(
                     "closure `|x| ...` : non supporté par le backend natif (utilisez `kora run`)".to_string(),
